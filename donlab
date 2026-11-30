@@ -595,30 +595,6 @@ if [ -f "$CFG/setup-pending" ]; then
   echo; echo "  Next: donlab <labname>   (for example: donlab cs3670-lab1)"
 fi
 EOR
-# donlab: one-time i3 quick start (an interactive shell in the Labtainers student directory)
-[ -f "\$HOME/.bashrc" ] && . "\$HOME/.bashrc"
-cd "$1" 2>/dev/null || cd "\$HOME"
-cat <<'TXT'
-
-  DoN Range -- i3 quick start          (donlab switched your login session to i3)
-
-  Super = the Windows / Command key.
-
-    Super+Enter    new terminal            Super+w         Firefox (the lab manual)
-    Super+d        run a program by name   Super+f         fullscreen on / off
-    Print / Super+p  screenshot (flameshot: select, annotate, save -> ~/labtainer_xfer/screenshots)
-    Super+Arrows   move focus              Super+Shift+q   close the focused window
-    Super+1 .. 4   switch workspace        Super+Shift+1..4  send window to workspace
-    Super+r        resize mode (arrows, Esc)   drag a border with the mouse also resizes
-    Ctrl-b w       inside a lab: pick a host from tmux's window list
-    Ctrl-b 0-9     inside a lab: jump to a host by its number
-
-  Start a lab:     donlab <labname>      (this shell is already in the Labtainers student dir)
-  Get back here:   cdlab
-  Full FAQ:        the bottom of any lab manual.
-
-TXT
-EOR
   mkdir -p "$(dirname "$cfg")"
   if [ ! -f "$cfg" ] || grep -qs "^# managed by donlab (i3 config" "$cfg"; then
     if [ ! -f "$cfg" ] || ! grep -qs "^$I3_CFG_STAMP" "$cfg"; then
