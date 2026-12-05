@@ -78,7 +78,7 @@ DONLAB_URL=https://raw.githubusercontent.com/$DON_REPO/$DON_BRANCH/donlab
 #         a false "created without the X display mount -- recreate?" right after --reset or on a fresh
 #         start with prior results (it inspected an image, not a container), adds stoplab/checkwork
 #         from-any-directory wrappers, and presets xfce4-terminal's unsafe-paste dialog off.
-DONLAB_VERSION='1.4.27'
+DONLAB_VERSION='1.4.28'
 usage() {
   echo "usage: donlab --init           # once per VM: helpers, Firefox, i3, one reboot, then the check"
   echo "       donlab <labname> [--no-tmux] [labtainer args...]"
@@ -1051,12 +1051,15 @@ if [ "$UPDATE_LT" != 1 ] && [ "$STOP_LAB" != 1 ] && [ "$DOCTOR" != 1 ] && [ "$CL
   # the per-course key the student installed with `donlab --key <course>:<key>`. The special lab
   # `bootcamp` is the OPEN onboarding: it rides a separate UNENCRYPTED public bundle and needs no key.
   COURSE="${LAB%%-*}"
-  BOOTCAMP_OPEN=0
+  # cs3690-validation is the OPEN, keyless validation exam: like bootcamp it rides its own
+  # UNENCRYPTED bundle (imodule-validation.tar, no .enc) and needs no per-course key.
+  [ "$LAB" = cs3690-validation ] && COURSE=validation
+  OPEN_BUNDLE=0
   case "$COURSE" in
-    bootcamp)
-      # open, keyless onboarding -- unencrypted bundle (imodule-bootcamp.tar, no .enc), no per-course key
-      IMODULE_URL="https://raw.githubusercontent.com/$DON_REPO/$DON_BRANCH/imodule-bootcamp.tar"
-      COURSE_KEY=''; BOOTCAMP_OPEN=1 ;;
+    bootcamp|validation)
+      # open, keyless -- unencrypted bundle (imodule-<course>.tar, no .enc), no per-course key
+      IMODULE_URL="https://raw.githubusercontent.com/$DON_REPO/$DON_BRANCH/imodule-$COURSE.tar"
+      COURSE_KEY=''; OPEN_BUNDLE=1 ;;
     cs3600|cs3670|cs3690)
       IMODULE_URL="https://raw.githubusercontent.com/$DON_REPO/$DON_BRANCH/imodule-$COURSE.tar.enc"
       eval "COURSE_KEY=\${KEY_$COURSE}"
@@ -1698,8 +1701,8 @@ if [ -z "$remote_sha" ] || [ "$remote_sha" != "$local_sha" ]; then
   step "Downloading the lab bundle (this can take a minute)..."
   if { if _is_tty; then curl -fL --progress-bar "$IMODULE_URL" -o "$TMP/e"; else curl -fsSL "$IMODULE_URL" -o "$TMP/e"; fi; }; then
     if [ -z "$remote_sha" ] || [ "$(sha256sum "$TMP/e" | awk '{print $1}')" = "$remote_sha" ]; then
-      if [ "${BOOTCAMP_OPEN:-0}" = 1 ]; then
-        # open bootcamp: the fetched bundle is already the plaintext tar (no key, no decrypt)
+      if [ "${OPEN_BUNDLE:-0}" = 1 ]; then
+        # open bundle (bootcamp / validation): the fetched tar is already plaintext (no key, no decrypt)
         cp "$TMP/e" "$TMP/imodule.tar"; _dec_ok=1
       elif printf '%s' "$COURSE_KEY" | base64 -d > "$TMP/k" && { chmod 600 "$TMP/k"; openssl enc -d -aes-256-cbc -pbkdf2 -pass file:"$TMP/k" -in "$TMP/e" -out "$TMP/imodule.tar" 2>/dev/null; }; then
         _dec_ok=1
