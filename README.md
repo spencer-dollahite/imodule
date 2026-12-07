@@ -361,6 +361,8 @@ your instructor specifies; it becomes part of your submission file name.
 You land in the **i3** desktop: your terminal (a tmux session logged into the lab host) on the
 left, the lab manual on the right.
 
+![The i3 lab desktop in bootcamp: tmux with two panes on the left, the manual in Firefox on the right, the status bar along the bottom](docs/img/lab-desktop-i3.png)
+
 ![The lab desktop: terminal + manual, dark theme](tutorial/clips/desktop.webp)
 
 ### 6.6 i3, the window manager
