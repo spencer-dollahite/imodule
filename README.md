@@ -121,8 +121,6 @@ The appliance login shown on that page is **user `student` / password `password1
 
 ### 4.3 Import the appliance
 
-![VirtualBox import: File menu → choose the .ova → settings → progress](tutorial/clips/setupA-import.webp)
-
 **VirtualBox:**
 
 1. **File → Import Appliance** (the **Import** toolbar button does the same).
@@ -205,8 +203,6 @@ Verify your download, e.g. `shasum -a 256 ~/Downloads/<file>` and compare with t
 
 ### 5.3 Import the appliance
 
-![UTM: welcome → Open the .utm → it appears in the library](tutorial/clips/setupB-import.webp)
-
 **VirtualBox / VMware Fusion:** import the `.ova` exactly as in
 [Setup A 4.3](#43-import-the-appliance) (**File → Import Appliance** / **File → Import**).
 
@@ -233,8 +229,6 @@ the VM loses its network after the Mac sleeps or changes Wi-Fi, shut it down and
 
 ### 5.4 First boot and login
 
-![First boot: login, then the desktop](docs/img/first-boot-desktop.png)
-
 Sign in (**`student` / `password123`**) and let the first-boot update finish.
 
 > **Fresh-appliance note:** the first `donlab` run may set up the **i3** desktop the labs use and
@@ -250,8 +244,9 @@ Sign in (**`student` / `password123`**) and let the first-boot update finish.
 From here on it is identical whether you came from Setup A or Setup B. Underneath, `donlab` pulls
 the container images that match your CPU (x86-64 or arm64); you type the same commands either way.
 
-> The examples below use `cs3670-lab1`. Substitute **your** course and lab id (see
-> [section 8](#8-lab-ids-and-next-steps)) — for example `cs3600-lab0` or `cs3690-lab2`.
+> The examples below use `bootcamp`, the open lab that needs no key. For a course lab, substitute
+> its lab id (see [section 8](#8-lab-ids-and-next-steps)) — for example `cs3670-lab1` or
+> `cs3690-lab2` — after installing that course's key.
 
 On the VM desktop, open a terminal. All labs run from the Labtainers workspace directory:
 
@@ -341,7 +336,7 @@ course, needs no key, and takes about 60 to 90 minutes:
 ./donlab bootcamp
 ```
 
-Then start your course's first lab:
+A course lab starts the same way, with its lab id (this one needs the `cs3670` key):
 
 ```bash
 ./donlab cs3670-lab1
@@ -349,21 +344,17 @@ Then start your course's first lab:
 
 ![donlab cs3670-lab1: bundle check, lab start, manual + tmux](tutorial/clips/start.webp)
 
-In order, it self-updates, syncs your course's lab bundle (using your key), pulls any changed
+In order, it self-updates, syncs the lab bundle (a course bundle uses your key; bootcamp needs
+none), pulls any changed
 images, runs `labtainer <lab>`, opens the manual in Firefox, and lays the hosts out in tmux. The
 **first** start of a lab pulls that lab's images and can take several minutes. If you did not give
 it during `--init`, the framework asks for your e-mail the first time a lab runs — use the address
 your instructor specifies; it becomes part of your submission file name.
 
-![donlab first run: bundle + image pull](docs/img/donlab-first-run.png)
-![donlab second run: up to date, scenario brief, manual URL, tmux hint](docs/img/donlab-run.png)
-
 You land in the **i3** desktop: your terminal (a tmux session logged into the lab host) on the
 left, the lab manual on the right.
 
 ![The i3 lab desktop in bootcamp: tmux split into top and bottom panes on the left, the manual in Firefox on the right, the status bar along the bottom](docs/img/lab-desktop-i3.png)
-
-![The lab desktop: terminal + manual, dark theme](tutorial/clips/desktop.webp)
 
 ### 6.6 i3, the window manager
 
@@ -373,11 +364,11 @@ new terminal; `Super`+`p` or `Print` a screenshot.
 
 `Super`+`f` fullscreens the focused window and back:
 
-![i3: Super+f fullscreen and restore](tutorial/clips/i3-fullscreen.webp)
+![i3 in bootcamp: Super+f fullscreens the focused window (here the manual), Super+f again restores the tiled layout](docs/img/i3-fullscreen.webp)
 
 `Super`+`Shift`+`1`..`4` sends a window to workspace 1–4; `Super`+`1`..`4` switches to it:
 
-![i3: move a window to another workspace, then switch to it](tutorial/clips/i3-workspace.webp)
+![i3 in bootcamp: Super+Shift+2 sends the terminal to workspace 2, Super+2 switches to it](docs/img/i3-workspace.webp)
 
 ### 6.7 tmux, your terminals
 
@@ -385,17 +376,15 @@ The lab's hosts are laid out in one tmux session (one window per host). The pref
 everything is vi-keyed and the editor is **vim**. `Ctrl-b d` detaches (the lab keeps running);
 `Ctrl-b n`/`p` step between hosts, `Ctrl-b w` lists them.
 
-`Ctrl-b %` / `Ctrl-b "` split a window into panes (each a shell in the same host):
-
-![tmux: split into panes](tutorial/clips/tmux-panes.webp)
+`Ctrl-b %` / `Ctrl-b "` split a window into panes (each a shell in the same host). The desktop
+figure in [6.5](#65-start-a-lab) shows a `Ctrl-b "` split: one pane above the other.
 
 `Ctrl-b [` enters vi copy-mode (scroll/search with `h j k l`, `/`, `?`):
 
-![tmux: vi copy-mode and search](tutorial/clips/tmux-copymode.webp)
+![tmux copy-mode in the top pane: the position indicator at the top right](docs/img/tmux-copymode.png)
 
-In a multi-host lab each host is its own window:
-
-![tmux windows: one per host](docs/img/tmux-multi-host.png)
+In a multi-host lab each host is its own window, listed in the status line at the bottom of the
+terminal (`0:hi-ws-it` and `1:hi-jump01` in bootcamp).
 
 Prefer the framework's pop-up terminal windows? Run `./donlab <lab> --no-tmux`.
 
@@ -444,14 +433,12 @@ including Save / Print to PDF**.
 You can also stop from the terminal:
 
 ```bash
-stoplab cs3670-lab1
+stoplab bootcamp
 ```
-
-![stoplab: Results stored in ~/labtainer_xfer/cs3670-lab1](docs/img/stoplab.png)
 
 `stoplab` writes your submission — a `.lab` file — under `~/labtainer_xfer/<lab>/`:
 
-![Your .lab submission on disk](tutorial/clips/labfile.webp)
+![stoplab bootcamp: results stored in ~/labtainer_xfer/bootcamp, then the .lab file listed](docs/img/stoplab.png)
 
 **Submit to the LMS:** upload the **`.lab` archive** and the **Lab Report PDF** to the
 assignment, unless your instructor says otherwise. If the LMS rejects the `.lab` for size or
@@ -531,7 +518,7 @@ or the launcher, contact your instructor.
 
 Start a lab with `donlab <lab-id>`. The lab ids follow `csNNNN-labN`, for example:
 
-- **CS3600:** `cs3600-lab0` … `cs3600-lab9`
+- **CS3600:** `cs3600-lab1` … `cs3600-lab9`
 - **CS3670:** `cs3670-lab1` … `cs3670-lab11`
 - **CS3690:** `cs3690-lab0` … `cs3690-lab11`
 
