@@ -83,7 +83,12 @@ DONLAB_URL=https://raw.githubusercontent.com/$DON_REPO/$DON_BRANCH/donlab
 #         xinetd, present in every network base, closes every possible descriptor when it starts; donlab gives
 #         it a normal limit in each lab container (a systemd drop-in, kept for later starts) and restarts it.
 #         A host with an ordinary limit is left alone. Opt out for a run with DONLAB_NO_FD_CAP=1.
-DONLAB_VERSION='1.4.29'
+# 1.4.30: the xinetd open-file limit now takes effect when donlab reaches a container in the first instant of
+#         its boot. There the limit file could be written while systemd would not yet accept a reload: the unit
+#         stayed loaded without the limit, and the restart donlab then issued started xinetd uncapped while donlab
+#         reported it fixed. donlab now asks systemd for the unit's loaded limit, reloads until it is the capped
+#         one, and counts a container as fixed only after it has seen the restarted xinetd running under it.
+DONLAB_VERSION='1.4.30'
 usage() {
   echo "usage: donlab --init           # once per VM: helpers, Firefox, i3, one reboot, then the check"
   echo "       donlab <labname> [--no-tmux] [labtainer args...]"
@@ -2557,9 +2562,17 @@ command -v systemctl >/dev/null 2>&1 || { echo skip; exit 0; }
 d=/etc/systemd/system/xinetd.service.d
 if [ ! -f "$d/don-nofile.conf" ]; then
   mkdir -p "$d" && printf '[Service]\nLimitNOFILE=1024:524288\n' > "$d/don-nofile.conf" || { echo skip; exit 0; }
-  systemctl daemon-reload >/dev/null 2>&1 || { echo wait; exit 0; }
 fi
-p=$(systemctl show -p MainPID --value xinetd 2>/dev/null)
+# The file on disk is not enough: systemd must have LOADED it. A reload that fails in early boot (the unit is
+# already loaded, the manager is not yet answering) leaves the unit without the limit, and a restart would then
+# start xinetd uncapped again. So ask systemd what the unit's limit is, and reload until it is the capped one.
+ul() { u=$(systemctl show -p LimitNOFILE xinetd 2>/dev/null | cut -d= -f2); case "$u" in ''|*[!0-9]*) u=2147483647;; esac; }
+ul
+if [ "$u" -gt 1048576 ]; then
+  systemctl daemon-reload >/dev/null 2>&1 || { echo wait; exit 0; }
+  ul; [ "$u" -gt 1048576 ] && { echo wait; exit 0; }
+fi
+p=$(systemctl show -p MainPID xinetd 2>/dev/null | cut -d= -f2)
 [ -n "$p" ] && [ "$p" != 0 ] || { echo wait; exit 0; }
 ph=$(awk '/Max open files/{print $5}' "/proc/$p/limits" 2>/dev/null)
 case "$ph" in unlimited) ph=2147483647;; ''|*[!0-9]*) echo wait; exit 0;; esac
@@ -2567,7 +2580,7 @@ case "$ph" in unlimited) ph=2147483647;; ''|*[!0-9]*) echo wait; exit 0;; esac
 systemctl kill -s KILL xinetd >/dev/null 2>&1 || true
 systemctl reset-failed xinetd >/dev/null 2>&1 || true
 systemctl restart --no-block xinetd >/dev/null 2>&1 || true
-echo capped
+echo restarted
 DONFD
 }
 # One pass over this lab's running containers. $1 = a file listing the containers already settled (one name
@@ -2578,8 +2591,9 @@ fd_cap_pass() {
     grep -q "^$c\( \|$\)" "$done_f" 2>/dev/null && continue
     r=$(fd_cap_script | timeout 20 docker exec -i -u root "$c" sh 2>/dev/null | tail -1)
     case "$r" in
-      capped) echo "$c capped" >> "$done_f" ;;
-      ok|skip) echo "$c" >> "$done_f" ;;
+      restarted) grep -q "^~$c$" "$done_f" 2>/dev/null || echo "~$c" >> "$done_f"; pending=1 ;;   # verify on the next pass
+      ok) if grep -q "^~$c$" "$done_f" 2>/dev/null; then echo "$c capped" >> "$done_f"; else echo "$c" >> "$done_f"; fi ;;
+      skip) echo "$c" >> "$done_f" ;;
       *) pending=1 ;;        # wait / not ready yet / exec failed: look again on the next pass
     esac
   done
@@ -2602,7 +2616,7 @@ fd_cap_finish() {
   [ -n "$FD_CAP_PID" ] && kill "$FD_CAP_PID" >/dev/null 2>&1; FD_CAP_PID=""
   [ -n "$FD_CAP_DONE" ] && [ -f "$FD_CAP_DONE" ] || FD_CAP_DONE=$(mktemp 2>/dev/null) || return 0
   local i n
-  for i in 1 2 3 4 5; do fd_cap_pass "$FD_CAP_DONE" && break; sleep 2; done
+  for i in 1 2 3 4 5 6 7 8; do fd_cap_pass "$FD_CAP_DONE" && break; sleep 2; done   # a restart is confirmed on the pass after it
   n=$(grep -c ' capped$' "$FD_CAP_DONE" 2>/dev/null); n=${n:-0}
   [ "$n" -gt 0 ] && echo "donlab: this host gives containers a very high open-file limit; gave xinetd a normal one in $n lab container(s) so the lab is not slowed after a start."
   command rm -f -- "$FD_CAP_DONE" 2>/dev/null; FD_CAP_DONE=""
