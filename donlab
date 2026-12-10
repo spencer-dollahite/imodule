@@ -78,7 +78,17 @@ DONLAB_URL=https://raw.githubusercontent.com/$DON_REPO/$DON_BRANCH/donlab
 #         a false "created without the X display mount -- recreate?" right after --reset or on a fresh
 #         start with prior results (it inspected an image, not a container), adds stoplab/checkwork
 #         from-any-directory wrappers, and presets xfce4-terminal's unsafe-paste dialog off.
-DONLAB_VERSION='1.4.28'
+# 1.4.29: lab containers no longer burn a CPU core each for many minutes after a start on hosts whose Docker
+#         hands containers a billion-plus open-file limit (docker-ce with containerd 1.7: LimitNOFILE=infinity).
+#         xinetd, present in every network base, closes every possible descriptor when it starts; donlab gives
+#         it a normal limit in each lab container (a systemd drop-in, kept for later starts) and restarts it.
+#         A host with an ordinary limit is left alone. Opt out for a run with DONLAB_NO_FD_CAP=1.
+# 1.4.30: the xinetd open-file limit now takes effect when donlab reaches a container in the first instant of
+#         its boot. There the limit file could be written while systemd would not yet accept a reload: the unit
+#         stayed loaded without the limit, and the restart donlab then issued started xinetd uncapped while donlab
+#         reported it fixed. donlab now asks systemd for the unit's loaded limit, reloads until it is the capped
+#         one, and counts a container as fixed only after it has seen the restarted xinetd running under it.
+DONLAB_VERSION='1.4.30'
 usage() {
   echo "usage: donlab --init           # once per VM: helpers, Firefox, i3, one reboot, then the check"
   echo "       donlab <labname> [--no-tmux] [labtainer args...]"
@@ -2534,6 +2544,85 @@ apply_ctf() {
   done
 }
 
+# ---- open-file limit: stop a start-up loop over a billion descriptors ---------------------------
+# Docker built with containerd 1.7 (docker-ce; the unit carries LimitNOFILE=infinity) gives every container
+# a HARD open-file limit equal to the kernel maximum (about 1 to 2 billion on Ubuntu 24.04). xinetd -- in each
+# labtainer.network*/firefox* base, with no service enabled -- closes every possible descriptor when it starts,
+# so each lab container holds a CPU core for many minutes after every lab start (measured: 0.3 s of CPU at a
+# 524288 limit, more than 10 minutes at 2147483584). The lab is sluggish for that whole time: on a 4-core seat
+# the first Firefox certificate picker took over 40 s. The fix is per container and stays inside the lab: a
+# systemd drop-in gives xinetd an ordinary limit (kept in the container, so a later boot never loops), and a
+# copy that is already looping is restarted. A host with an ordinary limit is a no-op. Runs in the background
+# while the framework starts the containers (each is fixed as soon as it is up) and once more after the start.
+fd_cap_script() { cat <<'DONFD'
+h=$(ulimit -Hn 2>/dev/null); case "$h" in unlimited) h=2147483647;; ''|*[!0-9]*) echo skip; exit 0;; esac
+[ "$h" -gt 1048576 ] || { echo skip; exit 0; }
+[ -f /lib/systemd/system/xinetd.service ] || [ -f /usr/lib/systemd/system/xinetd.service ] || [ -f /etc/systemd/system/xinetd.service ] || { echo skip; exit 0; }
+command -v systemctl >/dev/null 2>&1 || { echo skip; exit 0; }
+d=/etc/systemd/system/xinetd.service.d
+if [ ! -f "$d/don-nofile.conf" ]; then
+  mkdir -p "$d" && printf '[Service]\nLimitNOFILE=1024:524288\n' > "$d/don-nofile.conf" || { echo skip; exit 0; }
+fi
+# The file on disk is not enough: systemd must have LOADED it. A reload that fails in early boot (the unit is
+# already loaded, the manager is not yet answering) leaves the unit without the limit, and a restart would then
+# start xinetd uncapped again. So ask systemd what the unit's limit is, and reload until it is the capped one.
+ul() { u=$(systemctl show -p LimitNOFILE xinetd 2>/dev/null | cut -d= -f2); case "$u" in ''|*[!0-9]*) u=2147483647;; esac; }
+ul
+if [ "$u" -gt 1048576 ]; then
+  systemctl daemon-reload >/dev/null 2>&1 || { echo wait; exit 0; }
+  ul; [ "$u" -gt 1048576 ] && { echo wait; exit 0; }
+fi
+p=$(systemctl show -p MainPID xinetd 2>/dev/null | cut -d= -f2)
+[ -n "$p" ] && [ "$p" != 0 ] || { echo wait; exit 0; }
+ph=$(awk '/Max open files/{print $5}' "/proc/$p/limits" 2>/dev/null)
+case "$ph" in unlimited) ph=2147483647;; ''|*[!0-9]*) echo wait; exit 0;; esac
+[ "$ph" -gt 1048576 ] || { echo ok; exit 0; }
+systemctl kill -s KILL xinetd >/dev/null 2>&1 || true
+systemctl reset-failed xinetd >/dev/null 2>&1 || true
+systemctl restart --no-block xinetd >/dev/null 2>&1 || true
+echo restarted
+DONFD
+}
+# One pass over this lab's running containers. $1 = a file listing the containers already settled (one name
+# per line; "name capped" marks one that was looping). Returns 0 when every running container is settled.
+fd_cap_pass() {
+  local done_f="$1" c r pending=0
+  for c in $(docker ps --format '{{.Names}}' 2>/dev/null | grep -E "^$LAB\.[^.]*\.student$"); do
+    grep -q "^$c\( \|$\)" "$done_f" 2>/dev/null && continue
+    r=$(fd_cap_script | timeout 20 docker exec -i -u root "$c" sh 2>/dev/null | tail -1)
+    case "$r" in
+      restarted) grep -q "^~$c$" "$done_f" 2>/dev/null || echo "~$c" >> "$done_f"; pending=1 ;;   # verify on the next pass
+      ok) if grep -q "^~$c$" "$done_f" 2>/dev/null; then echo "$c capped" >> "$done_f"; else echo "$c" >> "$done_f"; fi ;;
+      skip) echo "$c" >> "$done_f" ;;
+      *) pending=1 ;;        # wait / not ready yet / exec failed: look again on the next pass
+    esac
+  done
+  return $pending
+}
+FD_CAP_PID=""; FD_CAP_DONE=""
+fd_cap_watch_start() {
+  [ -z "${DONLAB_NO_FD_CAP:-}" ] || return 0
+  FD_CAP_DONE=$(mktemp 2>/dev/null) || return 0
+  ( end=$(( $(date +%s) + 1500 )); settled=0
+    while [ "$(date +%s)" -lt "$end" ] && [ -f "$FD_CAP_DONE" ] && kill -0 $$ 2>/dev/null; do
+      if lab_running && fd_cap_pass "$FD_CAP_DONE"; then settled=$((settled+1)); else settled=0; fi
+      [ "$settled" -ge 20 ] && break      # every container settled for a minute: the start is over
+      sleep 3
+    done ) >/dev/null 2>&1 &
+  FD_CAP_PID=$!
+}
+fd_cap_finish() {
+  [ -z "${DONLAB_NO_FD_CAP:-}" ] || return 0
+  [ -n "$FD_CAP_PID" ] && kill "$FD_CAP_PID" >/dev/null 2>&1; FD_CAP_PID=""
+  [ -n "$FD_CAP_DONE" ] && [ -f "$FD_CAP_DONE" ] || FD_CAP_DONE=$(mktemp 2>/dev/null) || return 0
+  local i n
+  for i in 1 2 3 4 5 6 7 8; do fd_cap_pass "$FD_CAP_DONE" && break; sleep 2; done   # a restart is confirmed on the pass after it
+  n=$(grep -c ' capped$' "$FD_CAP_DONE" 2>/dev/null); n=${n:-0}
+  [ "$n" -gt 0 ] && echo "donlab: this host gives containers a very high open-file limit; gave xinetd a normal one in $n lab container(s) so the lab is not slowed after a start."
+  command rm -f -- "$FD_CAP_DONE" 2>/dev/null; FD_CAP_DONE=""
+  return 0
+}
+
 # ---- clipboard that works on a UTM/Mac appliance (esp. under i3) -------------------------------
 # Two pieces the research pins down: (1) spice-vdagent bridges the macOS (UTM host) clipboard to the
 # guest -- a full desktop autostarts it, i3 does not, so copy/paste between the Mac and the VM is
@@ -2607,7 +2696,9 @@ warn_low_disk
 # not pop over the terminal while Docker is still pulling and starting things.
 if [ "$USE_TMUX" = 0 ] || ! command -v tmux >/dev/null 2>&1; then
   [ "$USE_TMUX" = 1 ] && echo "tmux not found; using standard pop-up terminals."
+  fd_cap_watch_start
   start_lab ""
+  fd_cap_finish
   if lab_running; then apply_ctf; open_manual; fi
   exit 0
 fi
@@ -2617,7 +2708,9 @@ SHIM="$(mktemp -d)"
 printf '#!/bin/sh\nexit 0\n' > "$SHIM/gnome-terminal"
 cp "$SHIM/gnome-terminal" "$SHIM/xterm"
 chmod +x "$SHIM/gnome-terminal" "$SHIM/xterm"
+fd_cap_watch_start
 start_lab "$SHIM"
+fd_cap_finish
 # Only open the manual / lay out tmux if the lab actually came up; start_lab already explained
 # any failure (and listed any container that died).
 if lab_running; then apply_ctf; open_manual; lab_tmux; fi
