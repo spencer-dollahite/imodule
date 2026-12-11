@@ -88,7 +88,10 @@ DONLAB_URL=https://raw.githubusercontent.com/$DON_REPO/$DON_BRANCH/donlab
 #         stayed loaded without the limit, and the restart donlab then issued started xinetd uncapped while donlab
 #         reported it fixed. donlab now asks systemd for the unit's loaded limit, reloads until it is the capped
 #         one, and counts a container as fixed only after it has seen the restarted xinetd running under it.
-DONLAB_VERSION='1.4.30'
+# 1.4.31: a /usr/local/bin/donlab that is not this install's wrapper (an earlier install, another copy, another
+#         checkout) is replaced and the student is told where `donlab` now points; before, any existing file
+#         there made the replacement silent.
+DONLAB_VERSION='1.4.31'
 usage() {
   echo "usage: donlab --init           # once per VM: helpers, Firefox, i3, one reboot, then the check"
   echo "       donlab <labname> [--no-tmux] [labtainer args...]"
@@ -1501,8 +1504,11 @@ ensure_on_path() {
   # /usr/local/bin WITHOUT a password prompt (NOPASSWD, or a cached sudo credential, e.g. during
   # --init right after an apt step). We never prompt for this convenience; if sudo would ask, we
   # skip it and fall back to the user-level wrapper below.
-  [ -e "$sys/donlab" ] && sys_pre=1   # already installed -> a later lab start stays silent
   if command -v sudo >/dev/null 2>&1 && sudo -n true 2>/dev/null; then
+    # Already installed means THIS wrapper (same target), not merely "a file is there": a copy left by an
+    # earlier install, another checkout, or an administrator points elsewhere, is replaced, and the student
+    # is told. Read through sudo, like the write: the existing file may not be readable by the student.
+    [ "$(sudo -n cat "$sys/donlab" 2>/dev/null)" = "$body" ] && sys_pre=1   # unchanged -> a later lab start stays silent
     if printf '%s\n' "$body" | sudo -n tee "$sys/donlab" >/dev/null 2>&1 && sudo -n chmod 755 "$sys/donlab" 2>/dev/null; then sysw="$sys/donlab"; fi
   fi
   # Always install the user-level wrapper too (no sudo): the fallback where /usr/local/bin is not
