@@ -69,13 +69,13 @@ hardware; some experimentation may be needed.
 Labtainers runs inside a Linux virtual machine. **Native-first:** run the appliance that matches
 your machine's CPU architecture, virtualized natively.
 
-| Your machine | Hypervisors | Appliance (source) |
-|---|---|---|
-| Windows / Linux PC (x86-64) | **VirtualBox** or **VMware Workstation** | x86_64 `.ova` — [NPS page](https://nps.edu/web/c3o/virtual-machine-images) |
-| **Intel Mac** (x86-64, native) | **VirtualBox** or **VMware Fusion** | x86_64 `.ova` — [NPS page](https://nps.edu/web/c3o/virtual-machine-images) |
-| Apple-Silicon Mac (arm64) | **VirtualBox (preferred)**, **VMware Fusion**, or **UTM** | arm64 `.ova` (VirtualBox / Fusion) or `.utm.zip` (UTM) — [OneDrive](https://nps01-my.sharepoint.com/:f:/g/personal/spencer_dollahite_nps_edu/IgAZgs-majINRZLvHu-oPPj0AQei1zJ9S0xHeJThBPQamjE) |
-| Windows with Hyper-V | the VHDX image on the NPS page (work in progress there) | [NPS page](https://nps.edu/web/c3o/virtual-machine-images) |
-| A machine that cannot meet the specs | a Labtainers cloud VM in a browser | the "Cloud Labtainers" section of the [Student Guide](https://github.com/mfthomps/Labtainers/raw/master/docs/student/labtainer-student.pdf) |
+| Your machine | Arch | Hypervisors | Appliance (download) |
+|---|---|---|---|
+| Windows / Linux PC | x86-64 | **VirtualBox** or **VMware Workstation** | our build — [OneDrive → `x86/`](https://nps01-my.sharepoint.com/:f:/g/personal/spencer_dollahite_nps_edu/IgAZgs-majINRZLvHu-oPPj0AQei1zJ9S0xHeJThBPQamjE); if it will not run, the [NPS page](https://nps.edu/web/c3o/virtual-machine-images) |
+| **Intel Mac** (native x86-64) | x86-64 | **VirtualBox** or **VMware Fusion** | our build — [OneDrive → `x86/`](https://nps01-my.sharepoint.com/:f:/g/personal/spencer_dollahite_nps_edu/IgAZgs-majINRZLvHu-oPPj0AQei1zJ9S0xHeJThBPQamjE); fallback [NPS page](https://nps.edu/web/c3o/virtual-machine-images) |
+| Apple-Silicon Mac | arm64 | **VirtualBox (preferred)**, **VMware Fusion**, or **UTM** | our build — [OneDrive → `arm/`](https://nps01-my.sharepoint.com/:f:/g/personal/spencer_dollahite_nps_edu/IgAZgs-majINRZLvHu-oPPj0AQei1zJ9S0xHeJThBPQamjE) (`.ova` for VirtualBox/Fusion, `.utm.zip` for UTM) |
+| Windows with Hyper-V | x86-64 | the VHDX image on the NPS page (work in progress there) | [NPS page](https://nps.edu/web/c3o/virtual-machine-images) |
+| Cannot meet the specs | — | a Labtainers cloud VM in a browser | "Cloud Labtainers" in the [Student Guide](https://github.com/mfthomps/Labtainers/raw/master/docs/student/labtainer-student.pdf) |
 
 VirtualBox and UTM need **no account**. **VMware** Workstation (Windows/Linux) and Fusion (Mac)
 are free but require creating a **Broadcom account** to download; the appliance imports the same
@@ -107,17 +107,23 @@ Pick one and install it:
   no account. Accept the installer defaults (approve the driver / brief network-reset prompt).
 - **VMware Workstation** (Windows/Linux) or **Fusion** (Intel Mac) — free, needs a Broadcom account.
 
-### 4.2 Download the x86_64 appliance (NPS page)
+### 4.2 Download the x86_64 appliance (our OneDrive; NPS fallback)
 
-Open the official **NPS Labtainers virtual-machine-images page** and download the x86_64 **`.ova`**
-for your hypervisor — one is labeled VirtualBox, one VMware (`LabtainerVM24a-VMWare.ova`). It is
-several GB — allow time and do not cancel. Then check its SHA-256 against the value on the page: on
-Windows run `certutil -hashfile <file> SHA256`, on Linux `sha256sum <file>`, on a Mac
-`shasum -a 256 <file>`.
+Download our x86_64 build from the OneDrive **`x86/`** folder (the OneDrive link is in
+[section 3](#3-which-image-and-hypervisor)); each file has a `.sha256` beside it:
 
-![NPS downloads page: VirtualBox .ova and VMware .ova](tutorial/images/setupA-01b-download.png)
+- **VirtualBox:** `labtainer-x86_64-UNTESTED.ova`
+- **VMware (Workstation / Player / Fusion):** `labtainer-x86_64-vmware-UNTESTED.zip` (unzip, then
+  open the `.vmx`), or `labtainer-x86_64-vmware-UNTESTED.ova`
 
-The appliance login shown on that page is **user `student` / password `password123`** (public).
+The `-UNTESTED` tag means these are verified under emulation on the build box, not yet on bare
+metal; they run natively on real x86 hardware. Check the SHA-256 — Windows
+`certutil -hashfile <file> SHA256`, Linux `sha256sum <file>`, Mac `shasum -a 256 <file>`.
+
+**If our appliance will not import or boot,** fall back to the official **NPS Labtainers
+virtual-machine-images page** and download its x86_64 `.ova` instead.
+
+The appliance login is **user `student` / password `password123`** (public).
 
 ### 4.3 Import the appliance
 
@@ -152,7 +158,7 @@ stopped Firefox opening inside the lab on some machines). A green turtle icon me
 forcing VirtualBox into slow compatibility mode — the VirtualBox manual explains how to disable it.
 Run `donlab` on the VM's own desktop, not over SSH.
 
-**VMware (Workstation / Player / Fusion):** install it, download `LabtainerVM24a-VMWare.ova`,
+**VMware (Workstation / Player / Fusion):** install it, download `labtainer-x86_64-vmware-UNTESTED.zip` (or the NPS `LabtainerVM24a-VMWare.ova`),
 check its SHA-256, then **File → Open** (Workstation/Player) or **File → Import** (Fusion),
 select the `.ova`, accept the defaults, and start the VM. (If VMware complains the format does not
 match OVA standards, choose **Retry**.) The appliance does not auto-update Ubuntu; decline the
