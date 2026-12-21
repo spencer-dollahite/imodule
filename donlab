@@ -121,7 +121,7 @@ DONLAB_URL=https://raw.githubusercontent.com/$DON_REPO/$DON_BRANCH/donlab
 #         log behind a one-line spinner, and the readiness bar then opens the manual + tmux. A non-TTY, a
 #         first run that still needs the e-mail, or --prompts keep today's streamed output; a failed start
 #         still shows one friendly line and the dead-container tail plus the saved start log, not the raw stream.
-DONLAB_VERSION='1.4.36'
+DONLAB_VERSION='1.4.37'
 usage() {
   echo "usage: donlab --init           # once per VM: helpers, Firefox, i3, one reboot, then the check"
   echo "       donlab <labname> [--no-tmux] [labtainer args...]"
@@ -533,7 +533,7 @@ tmux_fallback() {
 # that (a greeter that ignores the setting), donlab says so and carries on in the current desktop.
 # Opt out: --no-i3 or DONLAB_NO_I3=1. Undo: Super+Shift+e, pick another session at the login
 # screen; sudo rm /etc/lightdm/lightdm.conf.d/60-donlab-i3.conf to make that permanent.
-I3_CFG_STAMP="# managed by donlab (i3 config v6)"
+I3_CFG_STAMP="# managed by donlab (i3 config v7)"
 i3_config_text() {   # the appliance's /etc/i3/config, with donlab's startup hook; $1 = startup script
   cat <<I3
 $I3_CFG_STAMP -- delete this line to keep your own edits (donlab then leaves the file alone)
@@ -555,11 +555,14 @@ exec --no-startup-id xset s off -dpms
 # Lab containers display their GUI apps on this X server; grant local clients access so
 # Firefox-in-a-container does not fail with "cannot connect to display :0" under i3.
 exec --no-startup-id sh -c 'xhost +local: >/dev/null 2>&1 || true'
-exec --no-startup-id sh -c 'command -v picom >/dev/null && exec picom -b --backend xrender; command -v compton >/dev/null && exec compton -b'
-exec --no-startup-id sh -c 'for f in $CFG/nps-logo.png /usr/share/backgrounds/don-range/nps-logo.png; do [ -f "\$f" ] && { feh --image-bg black --bg-center "\$f"; break; }; done'
 exec --no-startup-id sh -c 'M=\$(xrandr | awk "/ connected/{print \\\$1; exit}"); [ -n "\$M" ] && xrandr --output "\$M" --mode 1920x1080 2>/dev/null || true'
+exec --no-startup-id sh -c 'for f in $CFG/nps-logo.png /usr/share/backgrounds/don-range/nps-logo.png; do [ -f "\$f" ] && { feh --image-bg black --bg-center "\$f"; break; }; done'
+exec --no-startup-id sh -c 'command -v picom >/dev/null && exec picom -b --backend xrender; command -v compton >/dev/null && exec compton -b'
 # first terminal (shows the one-time quick start after donlab switched you to i3)
 exec --no-startup-id $1
+# the boot terminal (startup script titles it "DoN Range") opens fullscreen; Super+Enter terminals
+# and lab windows are unaffected
+for_window [title="^DoN Range"] fullscreen enable
 # scroll direction (donlab --scroll=...): re-applied at every i3 start/reload, i3 runs no XDG autostart
 exec_always --no-startup-id $CFG/scroll-apply.sh
 
@@ -634,23 +637,23 @@ I3
 i3_cheatsheet() {
   cat <<'TXT'
 
-  DoN Range -- i3 quick start          (donlab switched your login session to i3)
+██████╗  ██████╗ ███╗   ██╗    ██████╗  █████╗ ███╗   ██╗ ██████╗ ███████╗
+██╔══██╗██╔═══██╗████╗  ██║    ██╔══██╗██╔══██╗████╗  ██║██╔════╝ ██╔════╝
+██║  ██║██║   ██║██╔██╗ ██║    ██████╔╝███████║██╔██╗ ██║██║  ███╗█████╗  
+██║  ██║██║   ██║██║╚██╗██║    ██╔══██╗██╔══██║██║╚██╗██║██║   ██║██╔══╝  
+██████╔╝╚██████╔╝██║ ╚████║    ██║  ██║██║  ██║██║ ╚████║╚██████╔╝███████╗
+╚═════╝  ╚═════╝ ╚═╝  ╚═══╝    ╚═╝  ╚═╝╚═╝  ╚═╝╚═╝  ╚═══╝ ╚═════╝ ╚══════╝
+                                                                          
 
-  Super = the Windows / Command key.
+      Fleet Cyber Detachment - Pacific        cyber lab range
 
-    Super+Enter    new terminal            Super+w         Firefox (the lab manual)
-    Super+d        run a program by name   Super+f         fullscreen on / off
-    Print / Super+p  screenshot (flameshot: select, annotate, save -> ~/labtainer_xfer/screenshots)
-    Super+Arrows   move focus              Super+Shift+q   close the focused window
-    Super+1 .. 4   switch workspace        Super+Shift+1..4  send window to workspace
-    Super+r        resize mode (arrows, Esc)   drag a border with the mouse also resizes
-    Ctrl-b w       inside a lab: pick a host from tmux's window list
-    Ctrl-b 0-9     inside a lab: jump to a host by its number
+  START HERE  (no key needed) .....  donlab bootcamp
+  A course lab (needs your key) ...  donlab cs3670-lab1
+  The first lab start downloads its images -- the VM needs internet then.
 
-  Start a lab:     donlab <labname>      (this shell is already in the Labtainers student dir)
-  Get back here:   cdlab
-  Full FAQ:        the bottom of any lab manual.
-
+  Super+Enter terminal   Super+w the manual   Super+f fullscreen   Super+p screenshot
+  Super+Arrows focus     Super+Shift+q close  cdlab  to the student directory
+  Full FAQ: the bottom of any lab manual.
 TXT
 }
 write_i3_files() {   # startup hook + quick-start rc; $1 = Labtainers student dir. Idempotent.
@@ -665,12 +668,17 @@ for T in gnome-terminal xfce4-terminal x-terminal-emulator xterm; do command -v 
 if [ "\${1:-}" != --terminal ] && [ -f "\$CFG/i3-welcome-pending" ]; then
   rm -f "\$CFG/i3-welcome-pending"
   case "\$T" in
-    gnome-terminal) exec gnome-terminal --title="DoN Range: i3 quick start" -- bash --rcfile "\$CFG/i3-welcome.rc" ;;
-    xfce4-terminal) exec xfce4-terminal -T "DoN Range: i3 quick start" -e "bash --rcfile \$CFG/i3-welcome.rc" ;;
+    gnome-terminal) exec gnome-terminal --title="DoN Range" -- bash --rcfile "\$CFG/i3-welcome.rc" ;;
+    xfce4-terminal) exec xfce4-terminal -T "DoN Range" -e "bash --rcfile \$CFG/i3-welcome.rc" ;;
     *)              exec "\$T" -e bash --rcfile "\$CFG/i3-welcome.rc" ;;
   esac
 fi
-exec "\$T"
+if [ "\${1:-}" = --terminal ]; then exec "\$T"; fi
+case "\$T" in
+  gnome-terminal) exec gnome-terminal --title="DoN Range" ;;
+  xfce4-terminal) exec xfce4-terminal -T "DoN Range" ;;
+  *)              exec "\$T" ;;
+esac
 EOS
   chmod +x "$st"
   cat > "$rc" <<EOR
@@ -697,6 +705,16 @@ EOR
   else
     echo "donlab: keeping your own ~/.config/i3/config (add 'exec --no-startup-id $st' to it for the quick start)."
   fi
+}
+write_desktop_config() {
+  # Build-time desktop materialization for the appliance (no running session, no reboot): write
+  # donlab's per-user i3 config + one-time quick start, mark the welcome pending, and set i3 as the
+  # login session. The gnome-terminal dark profile + transparency ride the system dconf keyfile the
+  # build installs (gsettings needs a live session; the appliance has none at build). Idempotent.
+  write_i3_files "$LTDIR/scripts/labtainer-student"
+  touch "$CFG/i3-welcome-pending" 2>/dev/null || true
+  set_login_session_i3 "$(id -un)" || true
+  echo "donlab --write-desktop: wrote the per-user i3 config, quick start and login session (no reboot)."
 }
 ensure_cdlab() {   # `cdlab` -> the Labtainers student directory; ~/.bashrc, once
   local rc="$HOME/.bashrc" ls_dir="$LTDIR/scripts/labtainer-student"
@@ -1089,6 +1107,7 @@ STOP_LAB=0
 DOCTOR=0
 CLEAN=0
 SETUP=0
+WRITE_DESKTOP=0
 PASS=()
 for a in "$@"; do
   case "$a" in
@@ -1102,6 +1121,7 @@ for a in "$@"; do
     --prompts)       FRAMEWORK_PROMPTS=1 ;;   # keep the framework's e-mail / "Press <enter>" pauses
     --tmux-check)    TMUX_CHECK=1 ;;   # battery/self-test: lay out tmux for a RUNNING lab, verify, exit
     --init|setup)    SETUP=1 ;;         # one-time, course-agnostic environment setup (helpers, i3, Firefox, one reboot)
+    --write-desktop) WRITE_DESKTOP=1 ;; # build-time (appliance): write the i3 desktop + login session, no reboot
     --update-labtainers|--update-framework|--update-lt) UPDATE_LT=1 ;;
     --stop|--stoplab|stoplab) STOP_LAB=1 ;;
     -y|--yes)        ASSUME_YES=1 ;;   # answer yes to donlab --stop's "stop without a Lab Report export?" question   # stop a lab from any directory (runs the framework's stoplab where it must run)
@@ -1116,7 +1136,7 @@ if [ -n "${SCROLL_SET:-}" ]; then
   scroll_set_mode "$SCROLL_SET" || exit 1
   [ ${#PASS[@]} -ge 1 ] || exit 0
 fi
-if [ "$UPDATE_LT" != 1 ] && [ "$STOP_LAB" != 1 ] && [ "$DOCTOR" != 1 ] && [ "$CLEAN" != 1 ] && [ "${SETUP:-0}" != 1 ]; then
+if [ "$UPDATE_LT" != 1 ] && [ "$STOP_LAB" != 1 ] && [ "$DOCTOR" != 1 ] && [ "$CLEAN" != 1 ] && [ "${SETUP:-0}" != 1 ] && [ "${WRITE_DESKTOP:-0}" != 1 ]; then
   [ ${#PASS[@]} -ge 1 ] || { usage; exit 1; }
   LAB="${PASS[0]}"
   # The course is the lab-id prefix (cs3670-lab4 -> cs3670). It selects the per-course bundle and
@@ -1740,6 +1760,7 @@ run_setup() {
 }
 if [ "${DOCTOR:-0}" = 1 ]; then run_doctor; exit $?; fi
 if [ "${SETUP:-0}" = 1 ]; then run_setup; exit $?; fi
+if [ "${WRITE_DESKTOP:-0}" = 1 ]; then write_desktop_config; exit $?; fi
 
 # ---- --clean: free disk without touching student results ---------------------------------
 # Removes: stopped lab containers (+ their lab networks), the checkwork grader containers,
@@ -2970,7 +2991,7 @@ ensure_terminal_ergonomics() {
   base="org.gnome.Terminal.Legacy.Profile:/org/gnome/terminal/legacy/profiles:/:$prof/"
   gsettings set "$base" use-transparent-background true 2>/dev/null || true
   gsettings set "$base" use-theme-transparency false 2>/dev/null || true
-  gsettings set "$base" background-transparency-percent 5 2>/dev/null || true
+  gsettings set "$base" background-transparency-percent 12 2>/dev/null || true
   touch "$marker" 2>/dev/null || true
   echo "donlab: set gnome-terminal to 95% opaque so the wallpaper shows through (once; DONLAB_NO_TRANSPARENCY=1 to skip)."
 }
