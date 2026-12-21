@@ -192,10 +192,10 @@ Open the **OneDrive folder** (linked in [section 3](#3-which-image-and-hyperviso
 own custom-built **arm64 native** appliances (distinct from the official NPS x86 images). Download
 the file for your hypervisor (each has a `.sha256` beside it):
 
-- **VirtualBox or VMware Fusion:** download the arm64 **`.ova`** (several GB; don't cancel). It
+- **VirtualBox or VMware Fusion:** download **`labtainer-arm64.ova`** (about 1 GB; don't cancel). It
   imports directly — no unzip.
-- **UTM:** download the **`.utm.zip`**, then **double-click it** so macOS Archive Utility extracts
-  the `.utm` bundle.
+- **UTM:** download **`labtainer-arm64.utm.zip`**, then **double-click it** so macOS Archive Utility
+  extracts the `.utm` bundle. (A raw **`labtainer-arm64.qcow2`** is also in the folder if you drive QEMU directly.)
 
 ![OneDrive folder: .ova for VirtualBox/Fusion, .utm.zip for UTM](tutorial/images/setupB-01b-download.png)
 
