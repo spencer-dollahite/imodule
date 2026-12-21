@@ -77,6 +77,8 @@ your machine's CPU architecture, virtualized natively.
 | Windows with Hyper-V | x86-64 | the VHDX image on the NPS page (work in progress there) | [NPS page](https://nps.edu/web/c3o/virtual-machine-images) |
 | Cannot meet the specs | — | a Labtainers cloud VM in a browser | "Cloud Labtainers" in the [Student Guide](https://github.com/mfthomps/Labtainers/raw/master/docs/student/labtainer-student.pdf) |
 
+**Downloading from OneDrive:** open the [OneDrive `/PUBLIC` folder](https://nps01-my.sharepoint.com/:f:/g/personal/spencer_dollahite_nps_edu/IgAZgs-majINRZLvHu-oPPj0AQei1zJ9S0xHeJThBPQamjE), then go into the **`arm/`** or **`x86/`** subfolder for your architecture and download the file for your hypervisor — the exact filenames are listed under [Setup A](#4-setup-a--x86-windows--linux--intel-mac) (x86) and [Setup B](#5-setup-b--apple-silicon-mac-arm64) (arm64). Each file has a matching **`.sha256`** beside it; check it after downloading.
+
 VirtualBox and UTM need **no account**. **VMware** Workstation (Windows/Linux) and Fusion (Mac)
 are free but require creating a **Broadcom account** to download; the appliance imports the same
 way. **VirtualBox is the recommended choice.**
