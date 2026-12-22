@@ -121,13 +121,28 @@ DONLAB_URL=https://raw.githubusercontent.com/$DON_REPO/$DON_BRANCH/donlab
 #         log behind a one-line spinner, and the readiness bar then opens the manual + tmux. A non-TTY, a
 #         first run that still needs the e-mail, or --prompts keep today's streamed output; a failed start
 #         still shows one friendly line and the dead-container tail plus the saved start log, not the raw stream.
-DONLAB_VERSION='1.4.37'
+# 1.4.38: the clean start view is now the DEFAULT on a terminal (opt out with DONLAB_TUI=0) -- the image pull
+#         shows a count only, never a container/host name, and the docker "Status:" line (which named the
+#         image) is dropped in favour of donlab's own per-image result. Student prompts and confirmations
+#         (e-mail capture, image reset/recreate, stop-without-report) are unchanged and still shown; the
+#         framework stream is quieted only when it would not prompt (-q, e-mail already on record).
+# 1.4.39: the i3 status bar (Disk / Mem / clock) is configured at appliance build and settled once at
+#         each i3 login, so it appears immediately instead of only when the first lab starts (it used
+#         to wait for a lab-start i3 restart to paint on some VMs, notably VirtualBox). Opt out with
+#         DONLAB_NO_STATUSBAR=1.
+# 1.4.40: `donlab --prewarm` (appliance first boot, Option B) pre-pulls the small bootcamp hi-jump01 seat
+#         in the background so the heavy shared base layers (labtainer.base -> network3, reused by nearly
+#         every lab) are already present when the student runs their first lab. Best effort, low priority,
+#         backs off and retries, invisible to the student; the launch still pulls the current tag + prunes.
+#         Opt out: DONLAB_NO_PREWARM=1.
+DONLAB_VERSION='1.4.40'
 usage() {
   echo "usage: donlab --init           # once per VM: helpers, Firefox, i3, one reboot, then the check"
   echo "       donlab <labname> [--no-tmux] [labtainer args...]"
   echo "       donlab --key <course>:<key>   # install your per-course key (cs3600/cs3670/cs3690)"
   echo "       donlab -u|--update            # force-update donlab itself (cache-busted)"
   echo "       donlab --update-labtainers    # update the Labtainers framework itself, then re-run"
+  echo "       donlab --prewarm              # (appliance first boot) pre-pull the common lab base; best effort"
   echo "       donlab --stop [labname]       # stop a lab from any directory and collect your work (same as: donlab stoplab)"
   echo "                                     # (asks first if no Lab Report was exported; the report is built in the manual)"
   echo "       donlab --reset <labname>      # discard this lab's containers and start it fresh"
@@ -217,22 +232,24 @@ run_step() {
   fi
 }
 
-# ---- opt-in clean start TUI (DONLAB_TUI=1; default off) ----------------------------------------
+# ---- clean start view (default on for a terminal; opt out with DONLAB_TUI=0) --------------------
 # A terser start: the image pull shows a count and raw layer-hash progress (no container identity),
 # the framework's verbose stream is quieted to $LT_LOG behind a spinner, then the readiness bar runs,
-# then the manual and tmux open. Off by default (today's streamed output); a non-TTY always keeps the
-# plain streamed path. Opt in with DONLAB_TUI=1.
-_tui_on() { case "${DONLAB_TUI:-}" in 1|yes|on|true) _is_tty ;; *) return 1 ;; esac; }
+# then the manual and tmux open. Default on for an interactive terminal; a non-TTY always keeps the
+# plain streamed path, and DONLAB_TUI=0 opts out. Student prompts/confirmations stay visible either way.
+_tui_on() { case "${DONLAB_TUI:-1}" in 0|no|off|false) return 1 ;; *) _is_tty ;; esac; }
 # docker pull stream -> terminal. Under the TUI keep only the layer-hash progress lines (which carry
-# no image or container name) plus any error; otherwise keep today's terse Pull complete / Status lines.
+# no image or container name) plus any error; otherwise today's terse Pull complete lines + errors. The
+# docker "Status: ... for <registry>/<lab>.<host>.student" line is dropped (it leaked the host name);
+# donlab prints its own per-image result ("-> up to date" / "-> downloaded" / "-> updated") instead.
 _pull_filter() {
   if _tui_on; then grep --line-buffered -E '^[0-9a-f]{6,}: |[Ee]rror' | sed -u 's/^/      /'
-  else             grep --line-buffered -E 'Pull complete|Status:|rror'  | sed -u 's/^/      /'; fi
+  else             grep --line-buffered -E 'Pull complete|rror'  | sed -u 's/^/      /'; fi
 }
-# Per-image progress line. Under the TUI a bare count with no container name; otherwise today's line.
+# Per-image progress line: a bare count, no host name, in both the TUI and the default path.
 _pull_header() {   # $1=n $2=total $3=container
   if _tui_on; then printf '  Pulling lab images [%d/%d]\n' "$1" "$2"
-  else echo "    [$1/$2] $3:"; fi
+  else echo "    [$1/$2]"; fi
 }
 
 # ---- cgroup v2 self-heal (course appliance) ----------------------------------------------
@@ -533,7 +550,7 @@ tmux_fallback() {
 # that (a greeter that ignores the setting), donlab says so and carries on in the current desktop.
 # Opt out: --no-i3 or DONLAB_NO_I3=1. Undo: Super+Shift+e, pick another session at the login
 # screen; sudo rm /etc/lightdm/lightdm.conf.d/60-donlab-i3.conf to make that permanent.
-I3_CFG_STAMP="# managed by donlab (i3 config v7)"
+I3_CFG_STAMP="# managed by donlab (i3 config v8)"
 i3_config_text() {   # the appliance's /etc/i3/config, with donlab's startup hook; $1 = startup script
   cat <<I3
 $I3_CFG_STAMP -- delete this line to keep your own edits (donlab then leaves the file alone)
@@ -631,6 +648,11 @@ bar {
         inactive_workspace #111111 #111111 #cfe0f7
     }
 }
+# i3bar can start UNPAINTED on some VMs (notably VirtualBox) until the first redraw, so the status
+# bar used to appear only once a lab start restarted i3. Settle it once at login: wait for i3 to
+# answer, then restart i3 a single time so i3bar is created and painted before the student touches
+# anything. An i3 exec (not exec_always) runs once per i3 start, not on a reload, so it cannot loop.
+exec --no-startup-id sh -c 'for i in 1 2 3 4 5 6; do i3-msg -t get_bar_config 2>/dev/null | grep -q . && break; sleep 1; done; i3-msg -q restart'
 I3
 }
 # ---- the i3 quick start text (the first i3 login's window, and the end of `donlab --init`) -----------
@@ -706,12 +728,28 @@ EOR
     echo "donlab: keeping your own ~/.config/i3/config (add 'exec --no-startup-id $st' to it for the quick start)."
   fi
 }
+
+# Write ~/.config/i3status/config (Disk / Mem / clock with seconds). Shared by the build-time desktop
+# materialization (so the bar is configured before the first login) and the per-run ensure_i3_statusbar.
+# Returns 0 if it wrote the file, 1 if it left an existing config alone.
+_write_i3status_config() {
+  local cfg="$HOME/.config/i3status/config" stamp="# managed by donlab (i3status v5)" old138
+  [ -f "$cfg" ] && grep -qs "^$stamp" "$cfg" && return 1          # already current -> wrote nothing
+  # the 1.3.8 clock-only file had no stamp: recognise it by content so it still gets updated;
+  # anything else that exists was written by the student -- leave it alone.
+  old138='general {\n    colors = true\n    interval = 5\n    output_format = "i3bar"\n}\norder += "tztime local"\ntztime local {\n    format = "%Y-%m-%d %H:%M %Z"\n}\n'
+  if [ -f "$cfg" ] && [ "$(cat "$cfg")" != "$(printf '%b' "$old138")" ] && ! grep -qs "managed by donlab" "$cfg"; then return 1; fi
+  mkdir -p "$(dirname "$cfg")"
+  printf '%s\ngeneral {\n    colors = true\n    color_degraded = "#ffff00"\n    color_bad = "#ff0000"\n    interval = 1\n    output_format = "i3bar"\n}\norder += "disk /"\norder += "memory"\norder += "tztime local"\ndisk / {\n    format = "Disk: %%percentage_used"\n    low_threshold = 20\n    threshold_type = "percentage_free"\n}\nmemory {\n    format = "Mem: %%percentage_used"\n    threshold_degraded = "30%%"\n    threshold_critical = "20%%"\n}\ntztime local {\n    format = "%%Y-%%m-%%d %%H:%%M:%%S Z"\n    timezone = "UTC"\n}\n' "$stamp" > "$cfg"
+  return 0
+}
 write_desktop_config() {
   # Build-time desktop materialization for the appliance (no running session, no reboot): write
   # donlab's per-user i3 config + one-time quick start, mark the welcome pending, and set i3 as the
   # login session. The gnome-terminal dark profile + transparency ride the system dconf keyfile the
   # build installs (gsettings needs a live session; the appliance has none at build). Idempotent.
   write_i3_files "$LTDIR/scripts/labtainer-student"
+  [ -n "${DONLAB_NO_STATUSBAR:-}" ] || _write_i3status_config || true   # status bar configured before first login (no live i3 to restart at build)
   touch "$CFG/i3-welcome-pending" 2>/dev/null || true
   set_login_session_i3 "$(id -un)" || true
   echo "donlab --write-desktop: wrote the per-user i3 config, quick start and login session (no reboot)."
@@ -1108,6 +1146,7 @@ DOCTOR=0
 CLEAN=0
 SETUP=0
 WRITE_DESKTOP=0
+PREWARM=0
 PASS=()
 for a in "$@"; do
   case "$a" in
@@ -1122,6 +1161,7 @@ for a in "$@"; do
     --tmux-check)    TMUX_CHECK=1 ;;   # battery/self-test: lay out tmux for a RUNNING lab, verify, exit
     --init|setup)    SETUP=1 ;;         # one-time, course-agnostic environment setup (helpers, i3, Firefox, one reboot)
     --write-desktop) WRITE_DESKTOP=1 ;; # build-time (appliance): write the i3 desktop + login session, no reboot
+    --prewarm)       PREWARM=1 ;;      # (appliance first boot) pre-pull the common lab base in the background
     --update-labtainers|--update-framework|--update-lt) UPDATE_LT=1 ;;
     --stop|--stoplab|stoplab) STOP_LAB=1 ;;
     -y|--yes)        ASSUME_YES=1 ;;   # answer yes to donlab --stop's "stop without a Lab Report export?" question   # stop a lab from any directory (runs the framework's stoplab where it must run)
@@ -1824,6 +1864,37 @@ run_clean() {
 }
 if [ "${CLEAN:-0}" = 1 ]; then run_clean; exit $?; fi
 
+# ---- donlab --prewarm: warm the heavy shared lab base in the background (appliance first boot) -------
+# Option B: pull the small bootcamp CLI seat (hi-jump01), whose first ~21 layers ARE the labtainer.base
+# -> network3 chain that nearly every lab in every course reuses. Docker stores layers by digest, so
+# when the student later runs any lab those layers are already present and are reused -- no re-download,
+# no conflict, no staleness (the launch still pulls the CURRENT tag and prune_superseded removes old
+# images). Best effort: offline / Hub-throttled just means the student pulls normally at launch. The
+# first-boot systemd unit runs this at low priority after docker + networking. Opt out: DONLAB_NO_PREWARM=1.
+prewarm_base() {
+  [ -z "${DONLAB_NO_PREWARM:-}" ] || { echo "donlab --prewarm: DONLAB_NO_PREWARM set -- skipping."; return 0; }
+  [ -z "${DONLAB_NO_PULL:-}" ]    || { echo "donlab --prewarm: DONLAB_NO_PULL set -- skipping."; return 0; }
+  command -v docker >/dev/null 2>&1 || { echo "donlab --prewarm: docker not installed -- skipping."; return 0; }
+  docker info >/dev/null 2>&1       || { echo "donlab --prewarm: docker not ready -- skipping (the student pulls at lab start)."; return 0; }
+  local reg="${DON_REGISTRY:-ssdollahite}" tag="${DON_IMAGE_TAG:-latest}"
+  local img="$reg/bootcamp.hi-jump01.student:$tag"
+  if docker image inspect "$img" >/dev/null 2>&1 || docker image inspect "bootcamp.hi-jump01.student:latest" >/dev/null 2>&1; then
+    echo "donlab --prewarm: the common lab base is already present -- nothing to pull."; return 0
+  fi
+  echo "donlab --prewarm: warming the common lab base from $img (best effort; the student sees nothing)..."
+  local i delay=10
+  for i in 1 2 3 4 5; do
+    if docker pull "$img" >/dev/null 2>&1; then
+      echo "donlab --prewarm: base warmed -- a first 'donlab bootcamp' (and most other labs) will reuse these layers."; return 0
+    fi
+    docker info >/dev/null 2>&1 || { echo "donlab --prewarm: docker/network went away -- leaving the rest to lab start."; return 0; }
+    echo "donlab --prewarm: pull attempt $i did not finish (offline or registry busy); backing off ${delay}s..."
+    sleep "$delay"; delay=$((delay*2))
+  done
+  echo "donlab --prewarm: could not warm the base after retries -- no harm, the student pulls normally at lab start."; return 0
+}
+if [ "${PREWARM:-0}" = 1 ]; then prewarm_base; exit $?; fi
+
 # framework-update mode: `donlab --update-labtainers` -- do it and exit (needs $LTDIR/$LS_DIR).
 if [ "$UPDATE_LT" = 1 ]; then update_labtainers; exit $?; fi
 
@@ -2086,7 +2157,7 @@ refresh_images() {
   prefetch_grader
   prune_superseded
   [ ${#changed[@]} -gt 0 ] || return 0
-  echo "donlab: $LAB was updated (new images: ${changed[*]})."
+  echo "donlab: $LAB was updated (${#changed[@]} image(s) refreshed)."
   # A student mid-lab must not lose their work silently: if this lab already has containers, say
   # what a reset means and let them keep the old instance (their containers keep running on the
   # image they were created from, even though the tag now points at the new build). Non-interactive
@@ -2644,16 +2715,9 @@ ensure_xhost() {
 # XFCE/GNOME have their own panels. Opt out with DONLAB_NO_STATUSBAR=1; edit
 # ~/.config/i3status/config to customize (donlab will not override a config that exists).
 ensure_i3_statusbar() {
-  local cfg="$HOME/.config/i3status/config" stamp="# managed by donlab (i3status v5)" old138
   [ -n "${DISPLAY:-}" ] && [ -z "${DONLAB_NO_STATUSBAR:-}" ] || return 0
   [ "$(detect_desktop)" = i3 ] || return 0
-  [ -f "$cfg" ] && grep -qs "^$stamp" "$cfg" && return 0          # already current
-  # the 1.3.8 clock-only file had no stamp: recognise it by content so it still gets updated;
-  # anything else that exists was written by the student -- leave it alone.
-  old138='general {\n    colors = true\n    interval = 5\n    output_format = "i3bar"\n}\norder += "tztime local"\ntztime local {\n    format = "%Y-%m-%d %H:%M %Z"\n}\n'
-  if [ -f "$cfg" ] && [ "$(cat "$cfg")" != "$(printf '%b' "$old138")" ] && ! grep -qs "managed by donlab" "$cfg"; then return 0; fi
-  mkdir -p "$(dirname "$cfg")"
-  printf '%s\ngeneral {\n    colors = true\n    color_degraded = "#ffff00"\n    color_bad = "#ff0000"\n    interval = 1\n    output_format = "i3bar"\n}\norder += "disk /"\norder += "memory"\norder += "tztime local"\ndisk / {\n    format = "Disk: %%percentage_used"\n    low_threshold = 20\n    threshold_type = "percentage_free"\n}\nmemory {\n    format = "Mem: %%percentage_used"\n    threshold_degraded = "30%%"\n    threshold_critical = "20%%"\n}\ntztime local {\n    format = "%%Y-%%m-%%d %%H:%%M:%%S Z"\n    timezone = "UTC"\n}\n' "$stamp" > "$cfg"
+  _write_i3status_config || return 0          # already current / a student-owned config -> nothing to do
   command -v i3-msg >/dev/null 2>&1 && i3-msg restart >/dev/null 2>&1 || true
   echo "donlab: i3 status bar set to Disk / Mem / clock with seconds (edit ~/.config/i3status/config to change)."
 }
