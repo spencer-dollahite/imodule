@@ -146,7 +146,14 @@ DONLAB_URL=https://raw.githubusercontent.com/$DON_REPO/$DON_BRANCH/donlab
 #         i3 lab layout on a slow machine: the terminal leaves fullscreen when the lab starts, and a manual
 #         window that takes longer than 20 s to appear is still placed when it shows. Before, the manual and
 #         the seat's Firefox opened hidden behind the fullscreen terminal on such a machine.
-DONLAB_VERSION='1.4.42'
+# 1.4.43: the background pre-warm yields to a lab start (it stops its download when a start begins and
+#         does not begin one while a start is running), so the two do not pull at the same time.
+#         A helper the release does not package (clipmenu on Ubuntu 24.04) is remembered: a lab start no
+#         longer runs 'apt-get update' each time to ask for it again.
+#         ~/.bashrc: the cdlab/stoplab/checkwork block drops an alias of the same name first. An older
+#         appliance defined 'alias cdlab=...'; with it the block was a syntax error and bash read
+#         nothing after that line. A block already written is repaired at the next donlab run.
+DONLAB_VERSION='1.4.43'
 usage() {
   echo "usage: donlab --init           # once per VM: helpers, Firefox, i3, one reboot, then the check"
   echo "       donlab <labname> [--no-tmux] [labtainer args...]"
@@ -431,6 +438,14 @@ ensure_tools() {
   if [ "${XDG_CURRENT_DESKTOP:-}" = i3 ] || pgrep -x i3 >/dev/null 2>&1; then
     command -v picom >/dev/null 2>&1 || want+=(picom)
   fi
+  # A helper this release does not package (clipmenu on Ubuntu 24.04) was asked of apt at EVERY lab
+  # start: an 'apt-get update' each time, to learn the same. Remember it; ask again after 30 days.
+  local skipf="${CFG:-$HOME/.config/don-range}/helpers-unavailable" keep=()
+  [ -z "$(find "$skipf" -mtime +30 2>/dev/null)" ] || rm -f "$skipf"
+  if [ -s "$skipf" ]; then
+    for p in "${want[@]+"${want[@]}"}"; do grep -qxF "$p" "$skipf" || keep+=("$p"); done
+    want=("${keep[@]+"${keep[@]}"}")
+  fi
   [ ${#want[@]} -gt 0 ] || return 0
   command -v apt-get >/dev/null 2>&1 || return 0       # only know how to install on Debian/Ubuntu
   # Run in the FOREGROUND (not a spinner) so sudo's password prompt is visible -- the appliance's
@@ -438,6 +453,7 @@ ensure_tools() {
   echo "==> Installing lab helpers: ${want[*]} (sudo may ask for your appliance password)."
   apt_install_best_effort "${want[@]}" \
     || echo "donlab: some helpers did not install. Run once: sudo apt-get update && sudo apt-get install -y ${want[*]}"
+  for p in ${APT_SKIPPED:-}; do grep -qxF "$p" "$skipf" 2>/dev/null || echo "$p" >> "$skipf" 2>/dev/null || true; done
   for p in tmux vim xclip flameshot; do   # the ones a lab step depends on; the rest are nice-to-have
     case " ${want[*]} " in *" $p "*) command -v "$p" >/dev/null 2>&1 || echo "donlab: $p still not on PATH; labs will fall back (tmux -> pop-ups, vim -> vi, flameshot -> shot in the container)." ;; esac
   done
@@ -767,13 +783,26 @@ write_desktop_config() {
 }
 ensure_cdlab() {   # `cdlab` -> the Labtainers student directory; ~/.bashrc, once
   local rc="$HOME/.bashrc" ls_dir="$LTDIR/scripts/labtainer-student"
-  grep -qs '^cdlab()' "$rc" && return 0
+  # An alias of the same name breaks the function definition: bash expands the alias INSIDE
+  # 'cdlab() {', reports a syntax error near '(' at that line, and reads nothing after it in
+  # ~/.bashrc. Older appliances wrote 'alias cdlab=...' there. So the block starts by dropping such
+  # aliases (on its own line: an alias is expanded when a line is read), and a block written by an
+  # earlier donlab, which has no such line, is repaired in place.
+  local guard='unalias cdlab stoplab checkwork 2>/dev/null'
+  if grep -qs '^cdlab()' "$rc"; then
+    grep -qsxF "$guard" "$rc" && return 0
+    if awk -v g="$guard" '!d && /^cdlab\(\)/ {print g; d=1} {print}' "$rc" > "$rc.donlab.$$" 2>/dev/null && [ -s "$rc.donlab.$$" ]; then
+      cat "$rc.donlab.$$" > "$rc" 2>/dev/null && echo "donlab: repaired ~/.bashrc (an older 'cdlab' alias no longer breaks the cdlab/stoplab/checkwork helpers; open a new terminal to pick it up)."
+    fi
+    rm -f "$rc.donlab.$$" 2>/dev/null
+    return 0
+  fi
   # cdlab, plus stoplab/checkwork wrappers: the framework's stoplab and checkwork read
   # ../../config/labtainer.config relative to the student dir, so they fail with 'Config file ...
   # does not exists!' when run from ~ (the dir an i3 login terminal opens in). Wrap them to cd there
   # first -- the same any-directory convenience donlab --stop already gives -- so a student following
   # the quick-start's `stoplab <lab>` is not trapped (#223). `command` calls the real binary.
-  printf '\n# donlab: cdlab -> the Labtainers student directory (where labs are started)\ncdlab() { cd "${LABTAINER_DIR:-%s}/scripts/labtainer-student" || cd "%s"; }\nstoplab()   { ( cdlab && command stoplab "$@"; ); }\ncheckwork() { ( cdlab && command checkwork "$@"; ); }\n' "$LTDIR" "$ls_dir" >> "$rc" 2>/dev/null \
+  printf '\n# donlab: cdlab -> the Labtainers student directory (where labs are started)\nunalias cdlab stoplab checkwork 2>/dev/null\ncdlab() { cd "${LABTAINER_DIR:-%s}/scripts/labtainer-student" || cd "%s"; }\nstoplab()   { ( cdlab && command stoplab "$@"; ); }\ncheckwork() { ( cdlab && command checkwork "$@"; ); }\n' "$LTDIR" "$ls_dir" >> "$rc" 2>/dev/null \
     && echo "donlab: added 'cdlab' (and stoplab/checkwork from-any-dir wrappers) to ~/.bashrc."
 }
 ensure_i3_session() {
@@ -1894,10 +1923,23 @@ prewarm_base() {
   if docker image inspect "$img" >/dev/null 2>&1 || docker image inspect "bootcamp.hi-jump01.student:latest" >/dev/null 2>&1; then
     echo "donlab --prewarm: the common lab base is already present -- nothing to pull."; return 0
   fi
+  # Yield to a lab start: when the student starts a lab the start pulls what it needs, and a second
+  # download beside it only competes for the line and the disk. Exit code 75 = "try again later".
+  local lockf="${DON_START_LOCK:-${CFG:-$HOME/.config/don-range}/lab-start.lock}" pid
+  lab_starting() { command -v flock >/dev/null 2>&1 || return 1; [ -e "$lockf" ] || return 1; ( exec 6>>"$lockf" || exit 1; ! flock -n -x 6 ) 2>/dev/null; }
+  if lab_starting; then echo "donlab --prewarm: a lab is starting -- leaving the download to it."; return 75; fi
   echo "donlab --prewarm: warming the common lab base from $img (best effort; the student sees nothing)..."
   local i delay=10
   for i in 1 2 3 4 5; do
-    if docker pull "$img" >/dev/null 2>&1; then
+    docker pull "$img" >/dev/null 2>&1 & pid=$!
+    while kill -0 "$pid" 2>/dev/null; do
+      if lab_starting; then
+        kill "$pid" 2>/dev/null; wait "$pid" 2>/dev/null
+        echo "donlab --prewarm: a lab start began -- stopped the background download (finished layers are kept)."; return 75
+      fi
+      sleep "${DONLAB_PREWARM_POLL:-3}"
+    done
+    if wait "$pid"; then
       echo "donlab --prewarm: base warmed -- a first 'donlab bootcamp' (and most other labs) will reuse these layers."; return 0
     fi
     docker info >/dev/null 2>&1 || { echo "donlab --prewarm: docker/network went away -- leaving the rest to lab start."; return 0; }
@@ -1996,6 +2038,15 @@ wait_firstboot() {
 }
 release_firstboot() { { exec 8<&-; } 2>/dev/null || true; }
 wait_firstboot
+# A lab start holds this (shared) while it pulls and starts; the background pre-warm (donlab --prewarm)
+# does not pull while it is held, so the two do not download at the same time.
+hold_start_lock() {
+  command -v flock >/dev/null 2>&1 || return 0
+  { exec 7>>"${DON_START_LOCK:-$CFG/lab-start.lock}"; } 2>/dev/null || return 0
+  flock -s -w 5 7 2>/dev/null || true
+}
+release_start_lock() { { exec 7>&-; } 2>/dev/null || true; }
+hold_start_lock
 ensure_i3_session   # opinionated: lab work happens in i3 (installs, sets the login session, reboots once)
 step "Checking for the latest lab bundle..."
 remote_sha="$(curl -fsSL "$IMODULE_URL.sha256" 2>/dev/null | tr -d '[:space:]' || true)"
@@ -3166,7 +3217,7 @@ if [ "$USE_TMUX" = 0 ] || ! command -v tmux >/dev/null 2>&1; then
   [ "$USE_TMUX" = 1 ] && echo "tmux not found; using standard pop-up terminals."
   fd_cap_watch_start
   start_lab ""
-  release_firstboot
+  release_firstboot; release_start_lock
   fd_cap_finish
   if lab_running; then apply_ctf; wait_ready; open_manual; fi
   exit 0
@@ -3179,7 +3230,7 @@ cp "$SHIM/gnome-terminal" "$SHIM/xterm"
 chmod +x "$SHIM/gnome-terminal" "$SHIM/xterm"
 fd_cap_watch_start
 start_lab "$SHIM"
-release_firstboot
+release_firstboot; release_start_lock
 fd_cap_finish
 # Only open the manual / lay out tmux if the lab actually came up; start_lab already explained
 # any failure (and listed any container that died).
