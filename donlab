@@ -135,7 +135,13 @@ DONLAB_URL=https://raw.githubusercontent.com/$DON_REPO/$DON_BRANCH/donlab
 #         every lab) are already present when the student runs their first lab. Best effort, low priority,
 #         backs off and retries, invisible to the student; the launch still pulls the current tag + prunes.
 #         Opt out: DONLAB_NO_PREWARM=1.
-DONLAB_VERSION='1.4.40'
+# 1.4.41: a lab start that was interrupted (Ctrl-C, a closed VM) after its containers were created but
+#         before they were set up no longer leaves the lab unable to start: donlab removes the containers
+#         that were never set up and starts again (a container that holds the student's work is kept).
+#         --prewarm on an ARM host pulls the ARM image (it pulled the x86 one, which is of no use there).
+#         Appliance first boot: a lab start waits for the one-time background framework update instead of
+#         starting on a framework that is being rewritten, and holds that update off while it starts.
+DONLAB_VERSION='1.4.41'
 usage() {
   echo "usage: donlab --init           # once per VM: helpers, Firefox, i3, one reboot, then the check"
   echo "       donlab <labname> [--no-tmux] [labtainer args...]"
@@ -1877,6 +1883,8 @@ prewarm_base() {
   command -v docker >/dev/null 2>&1 || { echo "donlab --prewarm: docker not installed -- skipping."; return 0; }
   docker info >/dev/null 2>&1       || { echo "donlab --prewarm: docker not ready -- skipping (the student pulls at lab start)."; return 0; }
   local reg="${DON_REGISTRY:-ssdollahite}" tag="${DON_IMAGE_TAG:-latest}"
+  # ARM host: the plain tag is the x86 image; the ARM build is :arm64 (or :<channel>-arm64), as at lab start.
+  case "$(uname -m 2>/dev/null)" in aarch64|arm64) [ "$tag" = latest ] && tag=arm64 || tag="$tag-arm64" ;; esac
   local img="$reg/bootcamp.hi-jump01.student:$tag"
   if docker image inspect "$img" >/dev/null 2>&1 || docker image inspect "bootcamp.hi-jump01.student:latest" >/dev/null 2>&1; then
     echo "donlab --prewarm: the common lab base is already present -- nothing to pull."; return 0
@@ -1960,6 +1968,29 @@ TMP="$(mktemp -d)"; trap 'rm -rf "$TMP"; [ -n "$SHIM" ] && rm -rf "$SHIM"' EXIT
 
 # ---- fetch / refresh the encrypted lab bundle (imodule) ----
 CFG="$HOME/.config/don-range"; mkdir -p "$CFG"; chmod 700 "$CFG" 2>/dev/null || true
+# ---- appliance first boot: do not start a lab on a framework that is being updated underneath it ----
+# The appliance updates donlab + the Labtainers framework once, in the background, on its first boot
+# (don-autoupdate). A student who starts a lab in that window ran on a tree that was being rewritten.
+# The update holds an exclusive lock on $FIRSTBOOT_LOCK; a lab start takes it shared: it waits for a
+# running update (bounded) and, while the start is in flight, the update defers itself. Off the
+# appliance, and after that one update has completed, this is a no-op.
+FIRSTBOOT_LOCK="${DON_FIRSTBOOT_LOCK:-/run/lock/don-firstboot.lock}"
+wait_firstboot() {
+  [ -x "${DON_FIRSTBOOT_JOB:-/usr/local/bin/don-autoupdate}" ] || return 0
+  [ ! -f "${DON_FIRSTBOOT_MARK:-/var/lib/don-autoupdate.done}" ] || return 0
+  command -v flock >/dev/null 2>&1 || return 0
+  [ -e "$FIRSTBOOT_LOCK" ] || ( umask 022; : > "$FIRSTBOOT_LOCK" ) 2>/dev/null || return 0
+  [ -r "$FIRSTBOOT_LOCK" ] || return 0
+  exec 8<"$FIRSTBOOT_LOCK" || return 0
+  flock -n -s 8 2>/dev/null && return 0
+  local max="${DONLAB_FIRSTBOOT_WAIT:-900}"
+  step "This machine is finishing its one-time first-boot update of the lab framework."
+  echo "    $LAB starts when that is done (usually a few minutes). Leave this window open."
+  flock -s -w "$max" 8 2>/dev/null || echo "donlab: the first-boot update is still running after $((max/60)) minutes; starting the lab now."
+  return 0
+}
+release_firstboot() { { exec 8<&-; } 2>/dev/null || true; }
+wait_firstboot
 ensure_i3_session   # opinionated: lab work happens in i3 (installs, sets the login session, reboots once)
 step "Checking for the latest lab bundle..."
 remote_sha="$(curl -fsSL "$IMODULE_URL.sha256" 2>/dev/null | tr -d '[:space:]' || true)"
@@ -2652,10 +2683,35 @@ _lt_invoke() {   # $1 = optional PATH prefix; framework output -> $LT_LOG only (
 # restart a lab that had just started (seen on the appliance right after an image refresh).
 # It is still used below to know WHICH networks to clear when the lab really did not come up.
 needs_reset() { grep -qiE 'not parameterized|restart this lab with the .-r.' "$LT_LOG" 2>/dev/null; }
+# A start interrupted after the containers were created but before they were parameterized (Ctrl-C,
+# a closed VM) leaves them in place: the framework then refuses each later start, and stoplab does not
+# remove them. Remove this lab's containers that carry no parameterization marker, and only those
+# (docker cp reads a stopped container too), so a container that holds the student's work is kept.
+has_unparameterized() {
+  local c
+  for c in $(docker ps -a --format '{{.Names}}' 2>/dev/null | grep -E "^${LAB}\\.[^.]+\\.student$" || true); do
+    docker cp "$c:/var/labtainer/did_param" - >/dev/null 2>&1 || return 0
+  done
+  return 1
+}
+drop_unparameterized() {
+  local c
+  for c in $(docker ps -a --format '{{.Names}}' 2>/dev/null | grep -E "^${LAB}\\.[^.]+\\.student$" || true); do
+    docker cp "$c:/var/labtainer/did_param" - >/dev/null 2>&1 && continue
+    docker rm -f "$c" >/dev/null 2>&1 || true
+  done
+}
 start_lab() {  # $1 = optional PATH prefix
   if ! _tui_on; then
     step "Starting $LAB -- the FIRST launch builds/pulls this lab's container images and can take"
     echo "    several minutes. It is working even when quiet; live output follows."
+  fi
+  # Containers left by an interrupted start can also still be RUNNING: the framework then reports a
+  # clean start and leaves them as they are, never set up. Clear them before the start, not after.
+  if has_unparameterized; then
+    echo "donlab: an earlier start of $LAB was interrupted before its setup finished; cleaning it up..."
+    "$(dirname "$LT")/stoplab" "$LAB" >/dev/null 2>&1 || true
+    drop_unparameterized
   fi
   run_lab "${1:-}"
   # Recover ONCE from a half-started previous instance or a blocking leftover, then retry.
@@ -2667,6 +2723,7 @@ start_lab() {  # $1 = optional PATH prefix
     if needs_reset; then
       echo "donlab: a previous instance of $LAB was left half-started; cleaning it up and retrying..."
       "$(dirname "$LT")/stoplab" "$LAB" >/dev/null 2>&1 || true
+      drop_unparameterized
     fi
     for l in $stale; do echo "donlab: stopping a leftover lab ('$l') that was blocking the start"; "$(dirname "$LT")/stoplab" "$l" >/dev/null 2>&1 || true; done
     for n in $nets;  do echo "donlab: clearing a leftover network ('$n') that was blocking the start"; docker network rm "$n" >/dev/null 2>&1 || true; done
@@ -3094,6 +3151,7 @@ if [ "$USE_TMUX" = 0 ] || ! command -v tmux >/dev/null 2>&1; then
   [ "$USE_TMUX" = 1 ] && echo "tmux not found; using standard pop-up terminals."
   fd_cap_watch_start
   start_lab ""
+  release_firstboot
   fd_cap_finish
   if lab_running; then apply_ctf; wait_ready; open_manual; fi
   exit 0
@@ -3106,6 +3164,7 @@ cp "$SHIM/gnome-terminal" "$SHIM/xterm"
 chmod +x "$SHIM/gnome-terminal" "$SHIM/xterm"
 fd_cap_watch_start
 start_lab "$SHIM"
+release_firstboot
 fd_cap_finish
 # Only open the manual / lay out tmux if the lab actually came up; start_lab already explained
 # any failure (and listed any container that died).
