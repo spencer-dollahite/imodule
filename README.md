@@ -1,3 +1,18 @@
+```text
+██████╗  ██████╗ ███╗   ██╗    ██████╗  █████╗ ███╗   ██╗ ██████╗ ███████╗
+██╔══██╗██╔═══██╗████╗  ██║    ██╔══██╗██╔══██╗████╗  ██║██╔════╝ ██╔════╝
+██║  ██║██║   ██║██╔██╗ ██║    ██████╔╝███████║██╔██╗ ██║██║  ███╗█████╗
+██║  ██║██║   ██║██║╚██╗██║    ██╔══██╗██╔══██║██║╚██╗██║██║   ██║██╔══╝
+██████╔╝╚██████╔╝██║ ╚████║    ██║  ██║██║  ██║██║ ╚████║╚██████╔╝███████╗
+╚═════╝  ╚═════╝ ╚═╝  ╚═══╝    ╚═╝  ╚═╝╚═╝  ╚═╝╚═╝  ╚═══╝ ╚═════╝ ╚══════╝
+
+      Fleet Cyber Detachment - Pacific        cyber lab range
+```
+
+![A DoN Range lab on the i3 desktop: on the left, the lab terminal (tmux) inside the seat container, split into two panes stacked top and bottom; on the right, the lab manual; along the bottom, the i3 status bar](tutorial/i3-lab-layout.png)
+
+*A lab in session: the lab terminal on the left (tmux, here split into two panes inside the seat), the lab manual on the right, and the i3 status bar along the bottom.*
+
 # DoN Range labs for Labtainers
 
 This repository distributes the instructor-provided Labtainers module (the "imodule") and the
