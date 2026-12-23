@@ -153,7 +153,12 @@ DONLAB_URL=https://raw.githubusercontent.com/$DON_REPO/$DON_BRANCH/donlab
 #         ~/.bashrc: the cdlab/stoplab/checkwork block drops an alias of the same name first. An older
 #         appliance defined 'alias cdlab=...'; with it the block was a syntax error and bash read
 #         nothing after that line. A block already written is repaired at the next donlab run.
-DONLAB_VERSION='1.4.43'
+# 1.4.44: found by the prod walk: a seat whose ~/.bashrc block came from an earlier donlab (cdlab only)
+#         never received the stoplab/checkwork wrappers, so 'stoplab <lab>' outside the student
+#         directory failed with 'Config file ../../config/labtainer.config does not exists!'. The
+#         block is now completed in place. The step line reads 'starting the lab done' (it read
+#         'labdone').
+DONLAB_VERSION='1.4.44'
 usage() {
   echo "usage: donlab --init           # once per VM: helpers, Firefox, i3, one reboot, then the check"
   echo "       donlab <labname> [--no-tmux] [labtainer args...]"
@@ -240,7 +245,7 @@ run_step() {
     local log; log="$(mktemp)"; ( "$@" ) >"$log" 2>&1 & local pid=$! s='|/-\\' i=0
     trap '_kill_descendants "$pid"; printf "\n"; rm -f "$log"; exit 130' INT
     trap '_kill_descendants "$pid"; printf "\n"; rm -f "$log"; exit 143' TERM
-    printf '==> %s ' "$msg"
+    printf '==> %s  ' "$msg"   # two spaces: the spinner sits on the second, so the result reads 'lab done'
     while kill -0 "$pid" 2>/dev/null; do printf '\b%s' "${s:i++%4:1}"; sleep 0.2; done
     trap - INT TERM
     wait "$pid"; local rc=$?; printf '\b%s\n' "$( [ "$rc" -eq 0 ] && printf 'done' || printf 'FAILED' )"
@@ -781,29 +786,43 @@ write_desktop_config() {
   set_login_session_i3 "$(id -un)" || true
   echo "donlab --write-desktop: wrote the per-user i3 config, quick start and login session (no reboot)."
 }
-ensure_cdlab() {   # `cdlab` -> the Labtainers student directory; ~/.bashrc, once
-  local rc="$HOME/.bashrc" ls_dir="$LTDIR/scripts/labtainer-student"
-  # An alias of the same name breaks the function definition: bash expands the alias INSIDE
-  # 'cdlab() {', reports a syntax error near '(' at that line, and reads nothing after it in
-  # ~/.bashrc. Older appliances wrote 'alias cdlab=...' there. So the block starts by dropping such
-  # aliases (on its own line: an alias is expanded when a line is read), and a block written by an
-  # earlier donlab, which has no such line, is repaired in place.
-  local guard='unalias cdlab stoplab checkwork 2>/dev/null'
-  if grep -qs '^cdlab()' "$rc"; then
-    grep -qsxF "$guard" "$rc" && return 0
-    if awk -v g="$guard" '!d && /^cdlab\(\)/ {print g; d=1} {print}' "$rc" > "$rc.donlab.$$" 2>/dev/null && [ -s "$rc.donlab.$$" ]; then
-      cat "$rc.donlab.$$" > "$rc" 2>/dev/null && echo "donlab: repaired ~/.bashrc (an older 'cdlab' alias no longer breaks the cdlab/stoplab/checkwork helpers; open a new terminal to pick it up)."
-    fi
-    rm -f "$rc.donlab.$$" 2>/dev/null
-    return 0
-  fi
+ensure_cdlab() {   # cdlab + stoplab/checkwork from any directory; ~/.bashrc, kept complete
+  local rc="$HOME/.bashrc" add="" t
   # cdlab, plus stoplab/checkwork wrappers: the framework's stoplab and checkwork read
   # ../../config/labtainer.config relative to the student dir, so they fail with 'Config file ...
   # does not exists!' when run from ~ (the dir an i3 login terminal opens in). Wrap them to cd there
   # first -- the same any-directory convenience donlab --stop already gives -- so a student following
-  # the quick-start's `stoplab <lab>` is not trapped (#223). `command` calls the real binary.
-  printf '\n# donlab: cdlab -> the Labtainers student directory (where labs are started)\nunalias cdlab stoplab checkwork 2>/dev/null\ncdlab() { cd "${LABTAINER_DIR:-%s}/scripts/labtainer-student" || cd "%s"; }\nstoplab()   { ( cdlab && command stoplab "$@"; ); }\ncheckwork() { ( cdlab && command checkwork "$@"; ); }\n' "$LTDIR" "$ls_dir" >> "$rc" 2>/dev/null \
-    && echo "donlab: added 'cdlab' (and stoplab/checkwork from-any-dir wrappers) to ~/.bashrc."
+  # the quick-start's 'stoplab <lab>' is not trapped (#223). 'command' calls the real binary.
+  #
+  # An alias of the same name breaks a function definition: bash expands the alias INSIDE
+  # 'cdlab() {', reports a syntax error near '(' at that line, and reads nothing after it in
+  # ~/.bashrc. Older appliances wrote 'alias cdlab=...' there. So each part starts by dropping such
+  # aliases (on its own line: an alias is expanded when a line is read).
+  local guard='unalias cdlab stoplab checkwork 2>/dev/null'
+  local w_stop='stoplab()   { ( cdlab && command stoplab "$@"; ); }'
+  local w_chk='checkwork() { ( cdlab && command checkwork "$@"; ); }'
+  if ! grep -qs '^cdlab()' "$rc"; then
+    printf '\n# donlab: cdlab -> the Labtainers student directory (where labs are started)\n%s\ncdlab() { cd "${LABTAINER_DIR:-%s}/scripts/labtainer-student" || cd "%s"; }\n%s\n%s\n' \
+      "$guard" "$LTDIR" "$LTDIR/scripts/labtainer-student" "$w_stop" "$w_chk" >> "$rc" 2>/dev/null \
+      && echo "donlab: added 'cdlab' (and stoplab/checkwork from-any-dir wrappers) to ~/.bashrc."
+    return 0
+  fi
+  # A block is already there, perhaps from an earlier donlab: bring it up to date in place.
+  #  - no alias guard ahead of cdlab(): insert it (the block was a syntax error beside an alias);
+  #  - no stoplab/checkwork wrapper (blocks written before the wrappers existed): append them.
+  t="$rc.donlab.$$"
+  if ! grep -qsxF "$guard" "$rc"; then
+    if awk -v g="$guard" '!d && /^cdlab\(\)/ {print g; d=1} {print}' "$rc" > "$t" 2>/dev/null && [ -s "$t" ] && cat "$t" > "$rc" 2>/dev/null; then add=1; fi
+    rm -f "$t" 2>/dev/null
+  fi
+  grep -qs '^stoplab()' "$rc" && w_stop=""
+  grep -qs '^checkwork()' "$rc" && w_chk=""
+  if [ -n "$w_stop$w_chk" ]; then
+    { printf '\n# donlab: stoplab / checkwork work from any directory\nunalias stoplab checkwork 2>/dev/null\n'
+      [ -n "$w_stop" ] && printf '%s\n' "$w_stop"; [ -n "$w_chk" ] && printf '%s\n' "$w_chk"; } >> "$rc" 2>/dev/null && add=1
+  fi
+  [ -n "$add" ] && echo "donlab: updated the cdlab/stoplab/checkwork helpers in ~/.bashrc (they work from any directory; open a new terminal to pick them up)."
+  return 0
 }
 ensure_i3_session() {
   [ "${TMUX_CHECK:-0}" = 1 ] && return 0   # --tmux-check: never switch/reboot the desktop
