@@ -141,7 +141,12 @@ DONLAB_URL=https://raw.githubusercontent.com/$DON_REPO/$DON_BRANCH/donlab
 #         --prewarm on an ARM host pulls the ARM image (it pulled the x86 one, which is of no use there).
 #         Appliance first boot: a lab start waits for the one-time background framework update instead of
 #         starting on a framework that is being rewritten, and holds that update off while it starts.
-DONLAB_VERSION='1.4.41'
+# 1.4.42: `donlab --prewarm` runs. The argument check demanded a lab name before the pre-warm dispatch,
+#         so the command printed this usage text and exited 1: the first-boot pre-warm pulled nothing.
+#         i3 lab layout on a slow machine: the terminal leaves fullscreen when the lab starts, and a manual
+#         window that takes longer than 20 s to appear is still placed when it shows. Before, the manual and
+#         the seat's Firefox opened hidden behind the fullscreen terminal on such a machine.
+DONLAB_VERSION='1.4.42'
 usage() {
   echo "usage: donlab --init           # once per VM: helpers, Firefox, i3, one reboot, then the check"
   echo "       donlab <labname> [--no-tmux] [labtainer args...]"
@@ -1182,7 +1187,7 @@ if [ -n "${SCROLL_SET:-}" ]; then
   scroll_set_mode "$SCROLL_SET" || exit 1
   [ ${#PASS[@]} -ge 1 ] || exit 0
 fi
-if [ "$UPDATE_LT" != 1 ] && [ "$STOP_LAB" != 1 ] && [ "$DOCTOR" != 1 ] && [ "$CLEAN" != 1 ] && [ "${SETUP:-0}" != 1 ] && [ "${WRITE_DESKTOP:-0}" != 1 ]; then
+if [ "$UPDATE_LT" != 1 ] && [ "$STOP_LAB" != 1 ] && [ "$DOCTOR" != 1 ] && [ "$CLEAN" != 1 ] && [ "${SETUP:-0}" != 1 ] && [ "${WRITE_DESKTOP:-0}" != 1 ] && [ "${PREWARM:-0}" != 1 ]; then
   [ ${#PASS[@]} -ge 1 ] || { usage; exit 1; }
   LAB="${PASS[0]}"
   # The course is the lab-id prefix (cs3670-lab4 -> cs3670). It selects the per-course bundle and
@@ -2461,7 +2466,10 @@ open_manual() {
   # can find it: terminal left half, manual top right, container GUI apps bottom right (see the
   # for_window rules in the i3 config). Re-runs reuse the running instance (same profile).
   if [ "$(detect_desktop)" = i3 ] && command -v firefox >/dev/null 2>&1 && command -v i3-msg >/dev/null 2>&1 && [ -z "${DONLAB_NO_LAYOUT:-}" ]; then
-    i3-msg 'mark --replace lab-terminal, split h' >/dev/null 2>&1 || true
+    # The boot terminal opens fullscreen, and i3 shows nothing else on a workspace that has a fullscreen
+    # window: the manual, and later the seat's Firefox, would open hidden behind it whenever the layout
+    # step below does not run (a manual window slower than its wait). Leave fullscreen here, first.
+    i3-msg 'mark --replace lab-terminal, fullscreen disable, split h' >/dev/null 2>&1 || true
     manual_profile_prefs
     launch_manual_firefox "$url"
     i3_layout_manual
@@ -2486,13 +2494,20 @@ open_manual() {
   done
   echo "donlab: no browser found on this VM (firefox / x-www-browser / xdg-open). Open the manual by hand:  $url"
 }
+i3_manual_managed() { i3-msg -t get_tree 2>/dev/null | grep -q '"class":"don-manual"'; }
+i3_place_manual() {     # the manual window top right, focus back on the terminal
+  i3-msg '[class="don-manual"] focus, split v, mark --replace manual' >/dev/null 2>&1 || return 1
+  i3-msg '[con_mark="lab-terminal"] focus' >/dev/null 2>&1 || true
+}
 i3_layout_manual() {   # wait for the manual window, put it top right, hand focus back to the terminal
   local i
-  for i in $(seq 1 40); do
-    i3-msg -t get_tree 2>/dev/null | grep -q '"class":"don-manual"' && break; sleep 0.5
-  done
-  i3-msg '[class="don-manual"] focus, split v, mark --replace manual' >/dev/null 2>&1 || return 0
-  i3-msg '[con_mark="lab-terminal"] focus' >/dev/null 2>&1 || true
+  for i in $(seq 1 "${DONLAB_LAYOUT_TICKS:-40}"); do i3_manual_managed && break; sleep 0.5; done
+  if i3_manual_managed && i3_place_manual; then return 0; fi
+  # A slow machine (a cold first Firefox start can take minutes there): the window is not up yet.
+  # Keep watching in the background and place it when it shows; the lab start does not wait for it.
+  ( for i in $(seq 1 "${DONLAB_LAYOUT_LATE:-900}"); do sleep 1; i3_manual_managed || continue; i3_place_manual; break; done ) </dev/null >/dev/null 2>&1 &
+  disown 2>/dev/null || true
+  return 0
 }
 
 # ---- lay a started lab out in one tmux session (embedded launcher) ----
