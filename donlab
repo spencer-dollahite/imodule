@@ -158,7 +158,12 @@ DONLAB_URL=https://raw.githubusercontent.com/$DON_REPO/$DON_BRANCH/donlab
 #         directory failed with 'Config file ../../config/labtainer.config does not exists!'. The
 #         block is now completed in place. The step line reads 'starting the lab done' (it read
 #         'labdone').
-DONLAB_VERSION='1.4.44'
+# 1.4.45: found by the appliance first-boot VM test on a slow machine: the i3 login showed an empty desktop
+#         because gnome-terminal's on-demand session service timed out once and the startup script did not
+#         try again. The boot terminal (and Super+Enter) now retries, then falls back to a terminal that
+#         needs no session service; the one-time quick start is kept until a terminal has opened. The i3
+#         config no longer logs an error for a scroll-direction script that has not been written yet.
+DONLAB_VERSION='1.4.45'
 usage() {
   echo "usage: donlab --init           # once per VM: helpers, Firefox, i3, one reboot, then the check"
   echo "       donlab <labname> [--no-tmux] [labtainer args...]"
@@ -582,7 +587,7 @@ tmux_fallback() {
 # that (a greeter that ignores the setting), donlab says so and carries on in the current desktop.
 # Opt out: --no-i3 or DONLAB_NO_I3=1. Undo: Super+Shift+e, pick another session at the login
 # screen; sudo rm /etc/lightdm/lightdm.conf.d/60-donlab-i3.conf to make that permanent.
-I3_CFG_STAMP="# managed by donlab (i3 config v8)"
+I3_CFG_STAMP="# managed by donlab (i3 config v9)"
 i3_config_text() {   # the appliance's /etc/i3/config, with donlab's startup hook; $1 = startup script
   cat <<I3
 $I3_CFG_STAMP -- delete this line to keep your own edits (donlab then leaves the file alone)
@@ -613,7 +618,7 @@ exec --no-startup-id $1
 # and lab windows are unaffected
 for_window [title="^DoN Range"] fullscreen enable
 # scroll direction (donlab --scroll=...): re-applied at every i3 start/reload, i3 runs no XDG autostart
-exec_always --no-startup-id $CFG/scroll-apply.sh
+exec_always --no-startup-id sh -c '[ -x $CFG/scroll-apply.sh ] && exec $CFG/scroll-apply.sh; true'
 
 # --- launchers ---
 bindsym \$mod+Return exec $1 --terminal
@@ -717,22 +722,43 @@ write_i3_files() {   # startup hook + quick-start rc; $1 = Labtainers student di
 # donlab: opened by i3 at login (and by Super+Enter). Shows the one-time quick start after donlab
 # switched this login to i3; otherwise it is just a terminal.
 CFG="$CFG"
-for T in gnome-terminal xfce4-terminal x-terminal-emulator xterm; do command -v "\$T" >/dev/null 2>&1 && break; T=""; done
-[ -n "\$T" ] || exit 0
-if [ "\${1:-}" != --terminal ] && [ -f "\$CFG/i3-welcome-pending" ]; then
-  rm -f "\$CFG/i3-welcome-pending"
-  case "\$T" in
-    gnome-terminal) exec gnome-terminal --title="DoN Range" -- bash --rcfile "\$CFG/i3-welcome.rc" ;;
-    xfce4-terminal) exec xfce4-terminal -T "DoN Range" -e "bash --rcfile \$CFG/i3-welcome.rc" ;;
-    *)              exec "\$T" -e bash --rcfile "\$CFG/i3-welcome.rc" ;;
-  esac
-fi
-if [ "\${1:-}" = --terminal ]; then exec "\$T"; fi
-case "\$T" in
-  gnome-terminal) exec gnome-terminal --title="DoN Range" ;;
-  xfce4-terminal) exec xfce4-terminal -T "DoN Range" ;;
-  *)              exec "\$T" ;;
-esac
+MODE="\${1:-}"; WELCOME=0
+[ "\$MODE" != --terminal ] && [ -f "\$CFG/i3-welcome-pending" ] && WELCOME=1
+# gnome-terminal's window is opened by a session service that D-Bus starts on demand. On a slow first
+# boot that start can time out ("Error calling StartServiceByName ... Timeout was reached") and the
+# command returns without a window: the login would show an empty desktop. So it is tried again, and
+# when it still fails the next terminal on the list (none of which needs the session service) is used.
+open_gnome() {
+  local i
+  for i in 1 2 3 4 5 6; do
+    if [ "\$MODE" = --terminal ]; then gnome-terminal && return 0
+    elif [ "\$WELCOME" = 1 ]; then gnome-terminal --title="DoN Range" -- bash --rcfile "\$CFG/i3-welcome.rc" && return 0
+    else gnome-terminal --title="DoN Range" && return 0; fi
+    sleep "\${DONLAB_TERM_RETRY_GAP:-3}"
+  done
+  return 1
+  }
+open_other() {   # \$1 = terminal; runs it until it is closed; 0 when it stayed open
+  local t="\$1" p
+  if [ "\$MODE" = --terminal ]; then "\$t" & p=\$!
+  elif [ "\$WELCOME" = 1 ]; then
+    case "\$t" in
+      xfce4-terminal) xfce4-terminal -T "DoN Range" -e "bash --rcfile \$CFG/i3-welcome.rc" & p=\$! ;;
+      *)              "\$t" -T "DoN Range" -e bash --rcfile "\$CFG/i3-welcome.rc" & p=\$! ;;
+    esac
+  else "\$t" -T "DoN Range" & p=\$!; fi
+  sleep "\${DONLAB_TERM_SETTLE:-3}"
+  kill -0 "\$p" 2>/dev/null || { wait "\$p" 2>/dev/null; return \$?; }   # gone already: 0 only if it ended cleanly
+  return 0
+  }
+for T in gnome-terminal xfce4-terminal xterm x-terminal-emulator; do
+  command -v "\$T" >/dev/null 2>&1 || continue
+  if [ "\$T" = gnome-terminal ]; then open_gnome || continue; else open_other "\$T" || continue; fi
+  [ "\$WELCOME" = 1 ] && rm -f "\$CFG/i3-welcome-pending"
+  wait 2>/dev/null
+  exit 0
+done
+exit 0
 EOS
   chmod +x "$st"
   cat > "$rc" <<EOR
