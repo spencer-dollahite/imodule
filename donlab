@@ -163,7 +163,11 @@ DONLAB_URL=https://raw.githubusercontent.com/$DON_REPO/$DON_BRANCH/donlab
 #         try again. The boot terminal (and Super+Enter) now retries, then falls back to a terminal that
 #         needs no session service; the one-time quick start is kept until a terminal has opened. The i3
 #         config no longer logs an error for a scroll-direction script that has not been written yet.
-DONLAB_VERSION='1.4.45'
+# 1.4.46: found by the arm64 appliance first-boot VM test: on a slow first boot `donlab --write-desktop`
+#         spent its time limit on the framework fixes and was stopped before it wrote the i3 files, so the
+#         login fell back to the image's older single-try terminal and showed an empty desktop.
+#         --write-desktop now writes the desktop first and does nothing else; it no longer needs Docker.
+DONLAB_VERSION='1.4.46'
 usage() {
   echo "usage: donlab --init           # once per VM: helpers, Firefox, i3, one reboot, then the check"
   echo "       donlab <labname> [--no-tmux] [labtainer args...]"
@@ -289,6 +293,7 @@ _pull_header() {   # $1=n $2=total $3=container
 # once, no prompt. One-time; a v2 host is a no-op. Opt out for a run with DONLAB_NO_CGROUP_FIX=1.
 host_cgroup_v2() { [ "$(stat -fc '%T' /sys/fs/cgroup 2>/dev/null)" = cgroup2fs ]; }
 ensure_cgroup2() {
+  [ "${WRITE_DESKTOP:-0}" = 1 ] && return 0   # writing the desktop at first boot converts nothing and never reboots
   local m0="${XDG_CONFIG_HOME:-$HOME/.config}/don-range/.cgroup2-reboot"
   if host_cgroup_v2; then rm -f "$m0" 2>/dev/null; return 0; fi
   if [ -n "${DONLAB_NO_CGROUP_FIX:-}" ]; then
@@ -1293,8 +1298,9 @@ if [ "$UPDATE_LT" != 1 ] && [ "$STOP_LAB" != 1 ] && [ "$DOCTOR" != 1 ] && [ "$CL
 fi
 
 # ---- preflight: the things every lab needs ----
-command -v docker >/dev/null 2>&1 || { echo "donlab: docker is not installed or not on your PATH."; exit 1; }
-if ! docker ps >/dev/null 2>&1; then
+# (--write-desktop needs no Docker: it runs at first boot, possibly before the daemon is up)
+[ "${WRITE_DESKTOP:-0}" = 1 ] || command -v docker >/dev/null 2>&1 || { echo "donlab: docker is not installed or not on your PATH."; exit 1; }
+if [ "${WRITE_DESKTOP:-0}" != 1 ] && ! docker ps >/dev/null 2>&1; then
   echo "donlab: can't talk to the Docker daemon. Is it running? Are you in the 'docker' group?"
   echo "        try:  sudo systemctl start docker    (and log out/in if you were just added to the group)"
   exit 1
@@ -1564,6 +1570,10 @@ don_fix_set() {
   [ -n "$fixed" ] && step "Fixed further framework faults in this install (lab networks, the display after a new login, checks on tap labs, the student archive when /tmp is a separate filesystem, a runaway container open-file limit, and parallel pre-stop steps; details in ~/.config/don-range/framework-fixes.log)."
   return 0
 }
+# --write-desktop runs at the appliance's first boot under a time limit, before the login manager. It
+# writes the desktop and nothing else: the framework fixes below belong to the runs that start or stop
+# a lab (on a slow first boot they used up the limit and the desktop files were never written).
+if [ "${WRITE_DESKTOP:-0}" = 1 ]; then write_desktop_config; exit $?; fi
 # Once per run, before anything starts OR stops a lab (donlab --stop collects the student's work).
 don_fix_exitstatus || true
 don_fix_set || true
@@ -1885,7 +1895,6 @@ run_setup() {
 }
 if [ "${DOCTOR:-0}" = 1 ]; then run_doctor; exit $?; fi
 if [ "${SETUP:-0}" = 1 ]; then run_setup; exit $?; fi
-if [ "${WRITE_DESKTOP:-0}" = 1 ]; then write_desktop_config; exit $?; fi
 
 # ---- --clean: free disk without touching student results ---------------------------------
 # Removes: stopped lab containers (+ their lab networks), the checkwork grader containers,
