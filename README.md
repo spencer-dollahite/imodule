@@ -238,7 +238,7 @@ Check the SHA-256 of your download, e.g. `shasum -a 256 ~/Downloads/<file>`, aga
 The `arm/` folder also holds **`labtainer-arm64.…`** files. Those are a plain Labtainers appliance
 without `donlab`; for this course use the `donlab-` files.
 
-![OneDrive folder: .ova for VirtualBox/Fusion, .utm.zip for UTM](tutorial/images/setupB-01b-download.png)
+![The OneDrive arm/ folder: the three donlab-arm64 files, then the three labtainer-arm64 files](tutorial/images/setupB-01b-download.png)
 
 ### 5.3 Import the appliance
 
