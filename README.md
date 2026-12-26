@@ -39,9 +39,9 @@ Four things, in order:
 1. **A hypervisor** — the software that runs the VM: **VirtualBox**, **VMware**, or (Apple
    Silicon) **UTM**. Which one depends on your machine; you install it in your setup section
    (see [section 3](#3-which-image-and-hypervisor)).
-2. **The appliance** — the pre-built Labtainers VM. For **x86-64** machines it is the official
-   **NPS virtual-machine-images page**; for an **Apple-Silicon Mac** it is the **OneDrive folder**
-   (links in [section 3](#3-which-image-and-hypervisor)).
+2. **The appliance** — the pre-built Labtainers VM with `donlab` installed. It is a **`donlab-…`**
+   file in the **OneDrive folder**: the **`x86/`** subfolder for x86-64 machines, the **`arm/`**
+   subfolder for an Apple-Silicon Mac (links in [section 3](#3-which-image-and-hypervisor)).
 3. **Your VM login** — the student account inside the appliance; both the NPS and the OneDrive
    appliances use **`student` / `password123`**.
 4. **Your course key** — `cs3670` (and `cs3600` / `cs3690` if you take those); it unlocks the
@@ -86,11 +86,11 @@ your machine's CPU architecture, virtualized natively.
 |---|---|---|---|
 | Windows / Linux PC | x86-64 | **VirtualBox** or **VMware Workstation** | our build — [OneDrive → `x86/`](https://nps01-my.sharepoint.com/:f:/g/personal/spencer_dollahite_nps_edu/IgAZgs-majINRZLvHu-oPPj0AQei1zJ9S0xHeJThBPQamjE); if it will not run, the [NPS page](https://nps.edu/web/c3o/virtual-machine-images) |
 | **Intel Mac** (native x86-64) | x86-64 | **VirtualBox** or **VMware Fusion** | our build — [OneDrive → `x86/`](https://nps01-my.sharepoint.com/:f:/g/personal/spencer_dollahite_nps_edu/IgAZgs-majINRZLvHu-oPPj0AQei1zJ9S0xHeJThBPQamjE); fallback [NPS page](https://nps.edu/web/c3o/virtual-machine-images) |
-| Apple-Silicon Mac | arm64 | **VirtualBox (preferred)**, **VMware Fusion**, or **UTM** | our build — [OneDrive → `arm/`](https://nps01-my.sharepoint.com/:f:/g/personal/spencer_dollahite_nps_edu/IgAZgs-majINRZLvHu-oPPj0AQei1zJ9S0xHeJThBPQamjE) (`.ova` for VirtualBox/Fusion, `.utm.zip` for UTM) |
+| Apple-Silicon Mac | arm64 | **VirtualBox (preferred)**, **VMware Fusion**, or **UTM** | our build — [OneDrive → `arm/`](https://nps01-my.sharepoint.com/:f:/g/personal/spencer_dollahite_nps_edu/IgAZgs-majINRZLvHu-oPPj0AQei1zJ9S0xHeJThBPQamjE) (`donlab-arm64.ova` for VirtualBox/Fusion, `donlab-arm64.utm.zip` for UTM) |
 | Windows with Hyper-V | x86-64 | the VHDX image on the NPS page (work in progress there) | [NPS page](https://nps.edu/web/c3o/virtual-machine-images) |
 | Cannot meet the specs | — | a Labtainers cloud VM in a browser | "Cloud Labtainers" in the [Student Guide](https://github.com/mfthomps/Labtainers/raw/master/docs/student/labtainer-student.pdf) |
 
-**Downloading from OneDrive:** open the [OneDrive `/PUBLIC` folder](https://nps01-my.sharepoint.com/:f:/g/personal/spencer_dollahite_nps_edu/IgAZgs-majINRZLvHu-oPPj0AQei1zJ9S0xHeJThBPQamjE), then go into the **`arm/`** or **`x86/`** subfolder for your architecture and download the file for your hypervisor — the exact filenames are listed under [Setup A](#4-setup-a--x86-windows--linux--intel-mac) (x86) and [Setup B](#5-setup-b--apple-silicon-mac-arm64) (arm64). Each file has a matching **`.sha256`** beside it; check it after downloading.
+**Downloading from OneDrive:** open the [OneDrive `/PUBLIC` folder](https://nps01-my.sharepoint.com/:f:/g/personal/spencer_dollahite_nps_edu/IgAZgs-majINRZLvHu-oPPj0AQei1zJ9S0xHeJThBPQamjE), then go into the **`arm/`** or **`x86/`** subfolder for your architecture and download the file for your hypervisor — the exact filenames are listed under [Setup A](#4-setup-a--x86-windows--linux--intel-mac) (x86) and [Setup B](#5-setup-b--apple-silicon-mac-arm64) (arm64). The SHA-256 of each file is listed there; check it after downloading.
 
 VirtualBox and UTM need **no account**. **VMware** Workstation (Windows/Linux) and Fusion (Mac)
 are free but require creating a **Broadcom account** to download; the appliance imports the same
@@ -125,15 +125,24 @@ Pick one and install it:
 ### 4.2 Download the x86_64 appliance (our OneDrive; NPS fallback)
 
 Download our x86_64 build from the OneDrive **`x86/`** folder (the OneDrive link is in
-[section 3](#3-which-image-and-hypervisor)); each file has a `.sha256` beside it:
+[section 3](#3-which-image-and-hypervisor)). The course appliances are the files whose names
+begin with **`donlab-`**:
 
-- **VirtualBox:** `labtainer-x86_64-UNTESTED.ova`
-- **VMware (Workstation / Player / Fusion):** `labtainer-x86_64-vmware-UNTESTED.zip` (unzip, then
-  open the `.vmx`), or `labtainer-x86_64-vmware-UNTESTED.ova`
+- **VirtualBox:** `donlab-x86_64.ova`
+- **VMware (Workstation / Player / Fusion):** `donlab-x86_64-vmware.zip` (unzip, then
+  open the `.vmx`), or `donlab-x86_64-vmware.ova`
 
-The `-UNTESTED` tag means these are verified under emulation on the build box, not yet on bare
-metal; they run natively on real x86 hardware. Check the SHA-256 — Windows
-`certutil -hashfile <file> SHA256`, Linux `sha256sum <file>`, Mac `shasum -a 256 <file>`.
+(A raw `donlab-x86_64.qcow2` is also in the folder if you drive QEMU directly.)
+
+Check the SHA-256 of your download — Windows `certutil -hashfile <file> SHA256`, Linux
+`sha256sum <file>`, Mac `shasum -a 256 <file>` — against this list:
+
+| File | SHA-256 |
+|---|---|
+| `donlab-x86_64.ova` | `72c89a0f8eaf83bf8fffeebdfc87a8f7c265ef81b931c60e7f78d5ee27530e41` |
+| `donlab-x86_64-vmware.zip` | `420e213028ae3a8481da60421f7b1e09051e0d13ad61b8c1ed49f79f331c39dc` |
+| `donlab-x86_64-vmware.ova` | `6a93290bb21dbef570f50b482bdc487076a73f0f69b8f77962f93ec7306df420` |
+| `donlab-x86_64.qcow2` | `c599881f63efcba36da6a06d140ac0f81f56a816d05290a54181af9779db2043` |
 
 **If our appliance will not import or boot,** fall back to the official **NPS Labtainers
 virtual-machine-images page** and download its x86_64 `.ova` instead.
@@ -173,7 +182,7 @@ stopped Firefox opening inside the lab on some machines). A green turtle icon me
 forcing VirtualBox into slow compatibility mode — the VirtualBox manual explains how to disable it.
 Run `donlab` on the VM's own desktop, not over SSH.
 
-**VMware (Workstation / Player / Fusion):** install it, download `labtainer-x86_64-vmware-UNTESTED.zip` (or the NPS `LabtainerVM24a-VMWare.ova`),
+**VMware (Workstation / Player / Fusion):** install it, download `donlab-x86_64-vmware.ova` (or the NPS `LabtainerVM24a-VMWare.ova`),
 check its SHA-256, then **File → Open** (Workstation/Player) or **File → Import** (Fusion),
 select the `.ova`, accept the defaults, and start the VM. (If VMware complains the format does not
 match OVA standards, choose **Retry**.) The appliance does not auto-update Ubuntu; decline the
@@ -210,17 +219,26 @@ Apple Silicon runs the arm64 appliance natively on three hypervisors. Pick one:
 ### 5.2 Download the appliance (OneDrive)
 
 Open the **OneDrive folder** (linked in [section 3](#3-which-image-and-hypervisor)) — these are our
-own custom-built **arm64 native** appliances (distinct from the official NPS x86 images). Download
-the file for your hypervisor (each has a `.sha256` beside it):
+own custom-built **arm64 native** appliances (distinct from the official NPS x86 images). Go into
+the **`arm/`** subfolder and download the **`donlab-`** file for your hypervisor:
 
-- **VirtualBox or VMware Fusion:** download **`labtainer-arm64.ova`** (about 1 GB; don't cancel). It
+- **VirtualBox or VMware Fusion:** download **`donlab-arm64.ova`** (about 1 GB; don't cancel). It
   imports directly — no unzip.
-- **UTM:** download **`labtainer-arm64.utm.zip`**, then **double-click it** so macOS Archive Utility
-  extracts the `.utm` bundle. (A raw **`labtainer-arm64.qcow2`** is also in the folder if you drive QEMU directly.)
+- **UTM:** download **`donlab-arm64.utm.zip`**, then **double-click it** so macOS Archive Utility
+  extracts the `.utm` bundle. (A raw **`donlab-arm64.qcow2`** is also in the folder if you drive QEMU directly.)
+
+Check the SHA-256 of your download, e.g. `shasum -a 256 ~/Downloads/<file>`, against this list:
+
+| File | SHA-256 |
+|---|---|
+| `donlab-arm64.ova` | `2eda253813c5bef1ee5790e5a8df632ef0596f1d6485b017930e1a0955397dfe` |
+| `donlab-arm64.utm.zip` | `745de9240a3e4d5fb6d36a9d3e3e28746b79ab533be79a6e7d1262238665db5d` |
+| `donlab-arm64.qcow2` | `9863c63b0e40e1edd3507532256772ab50b0af70c763ad3abec13c5bd39aa516` |
+
+The `arm/` folder also holds **`labtainer-arm64.…`** files. Those are a plain Labtainers appliance
+without `donlab`; for this course use the `donlab-` files.
 
 ![OneDrive folder: .ova for VirtualBox/Fusion, .utm.zip for UTM](tutorial/images/setupB-01b-download.png)
-
-Verify your download, e.g. `shasum -a 256 ~/Downloads/<file>` and compare with the `.sha256`.
 
 ### 5.3 Import the appliance
 
