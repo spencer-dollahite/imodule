@@ -182,7 +182,14 @@ DONLAB_URL=https://raw.githubusercontent.com/$DON_REPO/$DON_BRANCH/donlab
 #         the student (the paid contractor is retired).
 #         The "Time in lab" ledger belongs to one student: a ledger written under another e-mail identity in
 #         the same folder is set aside (kept, not deleted) and the current student's time starts from zero.
-DONLAB_VERSION='1.4.47'
+# 1.4.48: the lab bundle download is tried again when the failure looks temporary (an HTTP 5xx/429/408
+#         answer, a transfer that broke off). When no bundle arrives and the lab was never installed on
+#         the machine, donlab stops there and says so; it used to go on to the framework's 'Lab named
+#         <lab> was not found'. An offline seat (no name resolution, no connection) is not made to wait.
+#         xfce4-terminal: the menu access keys are preset off, so Alt+F reaches the shell (forward one
+#         word) and no longer opens the File menu; the two terminal presets are also written to xfconf,
+#         where xfce4-terminal 1.1 and later keeps its settings.
+DONLAB_VERSION='1.4.48'
 usage() {
   echo "usage: donlab --init           # once per VM: helpers, Firefox, i3, one reboot, then the check"
   echo "       donlab <labname> [--no-tmux] [labtainer args...]"
@@ -541,24 +548,38 @@ pick_terminal() {
   for t in "${pref[@]}"; do command -v "$t" >/dev/null 2>&1 && { echo "$t"; return 0; }; done
   return 1
 }
-# xfce4-terminal pops a 'Potentially Unsafe Paste' modal for any pasted text containing a newline or
-# 'sudo' -- it covers much of the terminal and needs a click every paste, a real snag when a student
-# pastes a manual command block via the Copy button. Preset it off, once, in the user's terminalrc
-# (idempotent; touches only this one key) when donlab is the one launching xfce4-terminal (#223).
-ensure_xfce_paste_ok() {
-  local rc="${XDG_CONFIG_HOME:-$HOME/.config}/xfce4/terminal/terminalrc"
-  mkdir -p "$(dirname "$rc")" 2>/dev/null || return 0
-  grep -qs '^\[Configuration\]' "$rc" 2>/dev/null || printf '[Configuration]\n' >> "$rc" 2>/dev/null || return 0
-  if grep -qs '^MiscShowUnsafePasteDialog=' "$rc" 2>/dev/null; then
-    sed -i 's/^MiscShowUnsafePasteDialog=.*/MiscShowUnsafePasteDialog=FALSE/' "$rc" 2>/dev/null || true
-  else
-    sed -i '/^\[Configuration\]/a MiscShowUnsafePasteDialog=FALSE' "$rc" 2>/dev/null || true
+# xfce4-terminal, two presets (idempotent; these two keys only), made at each lab start and when donlab
+# itself opens the terminal:
+#   - 'Potentially Unsafe Paste': a modal for any pasted text containing a newline or 'sudo'. It covers
+#     much of the terminal and needs a click every paste, a real snag when a student pastes a manual
+#     command block via the Copy button (#223).
+#   - menu access keys: Alt+F, Alt+E, Alt+V, Alt+T and Alt+H open the terminal's menus and never reach
+#     the shell, so readline's Alt+F (forward one word, taught in the bootcamp) drops the File menu and
+#     the keys typed next are taken by it. Off: Alt+<letter> goes to the shell; the menus stay
+#     reachable with the mouse and F10.
+# xfce4-terminal before 1.1 reads terminalrc; 1.1 and later (Ubuntu 24.04) keep the settings in xfconf
+# and read terminalrc only once, to migrate it. Both are written. A running terminal picks either up.
+ensure_xfce_terminal_prefs() {
+  local rc="${XDG_CONFIG_HOME:-$HOME/.config}/xfce4/terminal/terminalrc" kv k
+  if mkdir -p "$(dirname "$rc")" 2>/dev/null \
+     && { grep -qs '^\[Configuration\]' "$rc" 2>/dev/null || printf '[Configuration]\n' >> "$rc" 2>/dev/null; }; then
+    for kv in MiscShowUnsafePasteDialog=FALSE ShortcutsNoMnemonics=TRUE; do
+      k="${kv%%=*}"
+      if grep -qs "^$k=" "$rc" 2>/dev/null; then sed -i "s/^$k=.*/$kv/" "$rc" 2>/dev/null || true
+      else sed -i "/^\[Configuration\]/a $kv" "$rc" 2>/dev/null || true; fi
+    done
   fi
+  # xfconf needs the session bus; without one (ssh, a bare console) there is no terminal to configure.
+  if [ -n "${DBUS_SESSION_BUS_ADDRESS:-}" ] && command -v xfconf-query >/dev/null 2>&1; then
+    timeout 5 xfconf-query -c xfce4-terminal -p /misc-show-unsafe-paste-dialog -n -t bool -s false >/dev/null 2>&1 || true
+    timeout 5 xfconf-query -c xfce4-terminal -p /shortcuts-no-mnemonics -n -t bool -s true >/dev/null 2>&1 || true
+  fi
+  return 0
 }
 # open_terminal_with <title> <command...>: run a command in a new, detached terminal window (non-fatal).
 open_terminal_with() {
   local title="$1" t; shift; t="$(pick_terminal)" || return 1
-  [ "$t" = xfce4-terminal ] && ensure_xfce_paste_ok
+  [ "$t" = xfce4-terminal ] && ensure_xfce_terminal_prefs
   case "$t" in
     gnome-terminal) (setsid "$t" --title="$title" -- "$@" >/dev/null 2>&1 &) ;;
     xfce4-terminal|lxterminal) (setsid "$t" -T "$title" -e "$*" >/dev/null 2>&1 &) ;;
@@ -2164,6 +2185,27 @@ fi
 SHIM=""
 TMP="$(mktemp -d)"; trap 'rm -rf "$TMP"; [ -n "$SHIM" ] && rm -rf "$SHIM"' EXIT
 
+# don_fetch <url> <out> [bar]: download a file, trying again when the failure looks temporary. One
+# HTTP 5xx/429/408 answer or a transfer that broke off part-way is not an outage: a single 503 from
+# the bundle host on a first install used to end in the framework's 'Lab named <lab> was not found'.
+# Not retried: no network at all (name not resolved, connection refused or timed out: an offline seat must not
+# wait here on each start) and a 4xx answer (the file is not there; asking again does not change it).
+# 'bar' shows curl's progress bar. Tries and gap: DONLAB_FETCH_TRIES (4), DONLAB_FETCH_GAP (3 s, x try).
+don_fetch() {
+  local url="$1" out="$2" bar="${3:-}" n="${DONLAB_FETCH_TRIES:-4}" gap="${DONLAB_FETCH_GAP:-3}" i=1 rc code
+  while :; do
+    if [ -n "$bar" ]; then code="$(curl -fL --connect-timeout 20 --progress-bar "$url" -o "$out" -w '%{http_code}')"; rc=$?
+    else code="$(curl -fsSL --connect-timeout 20 "$url" -o "$out" -w '%{http_code}' 2>/dev/null)"; rc=$?; fi
+    [ "$rc" = 0 ] && return 0
+    rm -f "$out" 2>/dev/null
+    case "$rc" in 5|6|7|28) return 1 ;; esac   # no connection at all (28: the connect timed out)
+    if [ "$rc" = 22 ]; then case "$code" in 408|429|5??) ;; *) return 1 ;; esac; fi
+    [ "$i" -ge "$n" ] && return 1
+    [ -n "$bar" ] && echo "    The download did not complete (try $i of $n); trying again..."
+    sleep $((gap * i)); i=$((i + 1))
+  done
+}
+
 # ---- fetch / refresh the encrypted lab bundle (imodule) ----
 CFG="$HOME/.config/don-range"; mkdir -p "$CFG"; chmod 700 "$CFG" 2>/dev/null || true
 # ---- appliance first boot: do not start a lab on a framework that is being updated underneath it ----
@@ -2198,13 +2240,15 @@ hold_start_lock() {
 }
 release_start_lock() { { exec 7>&-; } 2>/dev/null || true; }
 hold_start_lock
+command -v xfce4-terminal >/dev/null 2>&1 && ensure_xfce_terminal_prefs
 ensure_i3_session   # opinionated: lab work happens in i3 (installs, sets the login session, reboots once)
 step "Checking for the latest lab bundle..."
-remote_sha="$(curl -fsSL "$IMODULE_URL.sha256" 2>/dev/null | tr -d '[:space:]' || true)"
+remote_sha=""; don_fetch "$IMODULE_URL.sha256" "$TMP/sha" && remote_sha="$(tr -d '[:space:]' < "$TMP/sha" 2>/dev/null || true)"
+bundle_fail=""
 local_sha="$(cat "$CFG/installed-$COURSE.sha256" 2>/dev/null || true)"
 if [ -z "$remote_sha" ] || [ "$remote_sha" != "$local_sha" ]; then
   step "Downloading the lab bundle (this can take a minute)..."
-  if { if _is_tty; then curl -fL --progress-bar "$IMODULE_URL" -o "$TMP/e"; else curl -fsSL "$IMODULE_URL" -o "$TMP/e"; fi; }; then
+  if { if _is_tty; then don_fetch "$IMODULE_URL" "$TMP/e" bar; else don_fetch "$IMODULE_URL" "$TMP/e"; fi; }; then
     if [ -z "$remote_sha" ] || [ "$(sha256sum "$TMP/e" | awk '{print $1}')" = "$remote_sha" ]; then
       if [ "${OPEN_BUNDLE:-0}" = 1 ]; then
         # open bundle (bootcamp / validation): the fetched tar is already plaintext (no key, no decrypt)
@@ -2223,10 +2267,19 @@ if [ -z "$remote_sha" ] || [ "$remote_sha" != "$local_sha" ]; then
           step "Lab bundle installed."
         else echo "WARN: imodule install failed; using installed version."; fi
       else echo "WARN: decrypt failed; using installed version."; fi
-    else echo "WARN: checksum mismatch; using installed version."; fi
-  else echo "WARN: could not fetch imodule; using installed version."; fi
+    else echo "WARN: checksum mismatch; using installed version."; bundle_fail="did not arrive intact (its checksum does not match)"; fi
+  else echo "WARN: could not fetch imodule; using installed version."; bundle_fail="could not be downloaded"; fi
 else
   step "Lab bundle is already up to date."
+fi
+# No bundle arrived AND this lab was never installed here: there is no 'installed version' to fall
+# back on. Stop with the cause; going on would end in the framework's 'Lab named <lab> was not found'
+# and its advice to run update-labtainer.sh, which does not help.
+if [ -n "$bundle_fail" ] && [ -n "$LTDIR" ] && [ ! -d "$LTDIR/labs/$LAB" ]; then
+  echo "donlab: the lab bundle $bundle_fail, and $LAB is not installed on this machine yet."
+  echo "        Check the network connection (a browser should open https://github.com), then run:"
+  echo "            donlab $LAB"
+  exit 1
 fi
 
 # ---- prune stale per-container files left by a container RENAME ----
